@@ -38,7 +38,7 @@ where
 
 #[test]
 fn supported_sources_execute_after_restoring_a_literal_mismatch() {
-	let text = " \techo\u{2003}hello\n".to_owned();
+	let text = " \techo hello\n".to_owned();
 	assert_dispatch(text.as_str());
 	assert_dispatch(&text);
 	assert_dispatch(text);
@@ -104,7 +104,7 @@ where
 #[test]
 fn empty_sources_report_incomplete_commands() {
 	assert_empty("");
-	assert_empty(" \t\u{2003}\n");
+	assert_empty(" \t\n");
 	assert_empty(String::new());
 	assert_empty(&String::new());
 	let empty: [&str; 0] = [];
@@ -144,4 +144,16 @@ fn empty_trailing_argument_is_not_end_of_input() {
 		panic!("executor must not run with trailing input")
 	})));
 	assert!(matches!(command.execute_no_context(["stop", ""]), Err(CommandError::TrailingInput(value)) if value.is_empty()));
+}
+
+#[test]
+fn trailing_whitespace_in_text_does_not_add_dispatch_argument() {
+	let command = Root::new(Literal::<"stop", _>::new(Exec::new(|calls: &mut usize| -> Result<(), CommandError> {
+		*calls += 1;
+		Ok(())
+	})));
+	let mut calls = 0;
+	command.execute(&mut calls, "stop ").unwrap();
+	command.execute(&mut calls, "stop\t".to_owned()).unwrap();
+	assert_eq!(calls, 2);
 }

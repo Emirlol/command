@@ -6,7 +6,6 @@ use std::future::Future;
 
 use crate::{
 	InputSource,
-	SliceInputSource,
 	SliceLike,
 	Unknown,
 };
@@ -250,19 +249,17 @@ where
 #[cfg(not(feature = "async-suggestions"))]
 impl<S> SuggestDispatch<S> for SliceLike
 where
-	S: SliceInputSource,
+	S: InputSource<Type = SliceLike>,
 {
 	#[inline(always)]
 	fn suggest<'c, Ctx, Children>(source: &S, context: &'c Ctx, children: &'c Children) -> Vec<Cow<'c, str>>
 	where
 		Children: SuggestibleNode<Ctx>,
 	{
+		let prefix = if source.is_empty() { "" } else { source.get(source.len() - 1).unwrap_or("") };
+		let completed = source.remaining_tokens(0).map(|i| i.into_iter().take(source.len().saturating_sub(1)).collect::<Vec<_>>()).unwrap_or_default();
 		let mut suggestions = Vec::new();
-		if let Some((prefix, completed)) = source.as_slice().split_last() {
-			children.suggest(context, completed, *prefix, &mut suggestions);
-		} else {
-			children.suggest(context, &[], "", &mut suggestions);
-		}
+		children.suggest(context, &completed, prefix, &mut suggestions);
 		suggestions
 	}
 }
@@ -306,7 +303,7 @@ where
 #[cfg(feature = "async-suggestions")]
 impl<S> SuggestDispatch<S> for SliceLike
 where
-	S: SliceInputSource + Sync,
+	S: InputSource<Type = SliceLike> + Sync,
 {
 	#[inline(always)]
 	fn suggest<'c, Ctx, Children>(source: &S, context: &'c Ctx, children: &'c Children) -> impl Future<Output = Vec<Cow<'c, str>>> + Send
@@ -315,12 +312,10 @@ where
 		Ctx: Sync,
 	{
 		async {
+			let prefix = if source.is_empty() { "" } else { source.get(source.len() - 1).unwrap_or("") };
+			let completed = source.remaining_tokens(0).map(|i| i.into_iter().take(source.len().saturating_sub(1)).collect::<Vec<_>>()).unwrap_or_default();
 			let mut suggestions = Vec::new();
-			if let Some((prefix, completed)) = source.as_slice().split_last() {
-				children.suggest(context, completed, *prefix, &mut suggestions).await;
-			} else {
-				children.suggest(context, &[], "", &mut suggestions).await;
-			}
+			children.suggest(context, &completed, prefix, &mut suggestions).await;
 			suggestions
 		}
 	}
@@ -383,6 +378,13 @@ where {
 		assert_matches!(command.suggest(&context, &["b"]), Ok(v) if v == &["ban", "block"]);
 		assert_matches!(command.suggest(&context, &["user", "ban", "usr-"]), Ok(v) if v == &["usr-1", "usr-2"]);
 		assert_matches!(command.suggest(&context, &["user", "unknown"]), Ok(v) if v.is_empty());
+		assert_matches!(command.suggest(&context, "user"), Ok(v) if v == &["user"]);
+		assert_matches!(command.suggest(&context, "user "), Ok(v) if v == &["ban"]);
+		assert_matches!(command.suggest(&context, "user\t"), Ok(v) if v == &["ban"]);
+		assert_matches!(command.suggest(&context, &"user ".to_owned()), Ok(v) if v == &["ban"]);
+		assert_matches!(command.suggest(&context, "user ".to_owned()), Ok(v) if v == &["ban"]);
+		assert_matches!(command.suggest(&context, &["user", ""]), Ok(v) if v == &["ban"]);
+		assert_matches!(command.suggest(&context, " \t"), Ok(v) if v == &["ban", "block", "user", "list"]);
 	}
 
 	#[cfg(feature = "async-suggestions")]
@@ -412,5 +414,9 @@ where {
 		assert_matches!(run_ready(command.suggest(&vec!["usr-1", "usr-2", "other"], &["b"])), Ok(v) if v == &["ban", "block"]);
 		assert_matches!(run_ready(command.suggest(&vec!["usr-1", "usr-2", "other"], &["user", "ban", "usr-"])), Ok(v) if v == &["usr-1", "usr-2"]);
 		assert_matches!(run_ready(command.suggest(&vec!["usr-1"], &["user", "unknown"])), Ok(v) if v.is_empty());
+		assert_matches!(run_ready(command.suggest(&vec!["usr-1"], "user")), Ok(v) if v == &["user"]);
+		assert_matches!(run_ready(command.suggest(&vec!["usr-1"], "user ")), Ok(v) if v == &["ban"]);
+		assert_matches!(run_ready(command.suggest(&vec!["usr-1"], "user\t")), Ok(v) if v == &["ban"]);
+		assert_matches!(run_ready(command.suggest(&vec!["usr-1"], "user ".to_owned())), Ok(v) if v == &["ban"]);
 	}
 }

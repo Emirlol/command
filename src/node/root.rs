@@ -42,12 +42,11 @@ impl<Children> Root<Children> {
 	/// Normal command executors still control their own side effects and return `Ok(None)` here.
 	/// `run` itself does not write to stdout or stderr.
 	#[inline(always)]
-	pub fn run<Ctx, Source, I>(&self, ctx: &mut Ctx, input: I) -> Result<Option<String>, CommandError>
+	pub fn run<Ctx, I>(&self, ctx: &mut Ctx, input: I) -> Result<Option<String>, CommandError>
 	where
-		I: IntoInputSource<Source = Source>,
+		I: IntoInputSource,
 		CommandError: From<I::Error>,
-		Source: InputSource,
-		Children: ExecutableNode<Ctx, (), Source> + InspectableNode<Source>,
+		Children: ExecutableNode<Ctx, (), I::Source> + InspectableNode<I::Source>,
 	{
 		let mut input = Input::new(input.into_input_source()?);
 		if let Some(token) = input.peek() {
@@ -76,12 +75,11 @@ impl<Children> Root<Children> {
 	///
 	/// See [IntoInputSource] for supported input types.
 	#[inline(always)]
-	pub fn execute<Ctx, Source, I>(&self, ctx: &mut Ctx, input: I) -> Result<(), CommandError>
+	pub fn execute<Ctx, I>(&self, ctx: &mut Ctx, input: I) -> Result<(), CommandError>
 	where
-		I: IntoInputSource<Source = Source>,
+		I: IntoInputSource,
 		CommandError: From<I::Error>,
-		Source: InputSource,
-		Children: ExecutableNode<Ctx, (), Source>,
+		Children: ExecutableNode<Ctx, (), I::Source>,
 	{
 		let mut input = Input::new(input.into_input_source()?);
 		match self.children.execute(ctx, &mut input, ()) {
@@ -95,23 +93,21 @@ impl<Children> Root<Children> {
 	///
 	/// See [IntoInputSource] for supported input types.
 	#[inline(always)]
-	pub fn execute_no_context<Source, I>(&self, input: I) -> Result<(), CommandError>
+	pub fn execute_no_context<I>(&self, input: I) -> Result<(), CommandError>
 	where
-		I: IntoInputSource<Source = Source>,
+		I: IntoInputSource,
 		CommandError: From<I::Error>,
-		Source: InputSource,
-		Children: ExecutableNode<(), (), Source>,
+		Children: ExecutableNode<(), (), I::Source>,
 	{
 		self.execute(&mut (), input)
 	}
 
 	#[inline(always)]
-	pub fn inspect<Source, I>(&self, input: I) -> Result<String, InspectionError>
+	pub fn inspect<I>(&self, input: I) -> Result<String, InspectionError>
 	where
-		I: IntoInputSource<Source = Source>,
+		I: IntoInputSource,
 		InspectionError: From<I::Error>,
-		Source: InputSource,
-		Children: InspectableNode<Source>,
+		Children: InspectableNode<I::Source>,
 	{
 		let mut input = Input::new(input.into_input_source()?);
 
@@ -126,29 +122,29 @@ impl<Children> Root<Children> {
 	// If the `IntoInputSource` impl is infallible, inlining gives us the benefit of the result simply not being a thing, so it's basically a Vec<String> return type.
 	#[cfg(not(feature = "async-suggestions"))]
 	#[inline(always)]
-	pub fn suggest<'c, Ctx, Source, I>(&'c self, context: &'c Ctx, input: I) -> Result<Vec<Cow<'c, str>>, I::Error>
+	pub fn suggest<'c, Ctx, I>(&'c self, context: &'c Ctx, input: I) -> Result<Vec<Cow<'c, str>>, I::Error>
 	where
-		I: IntoInputSource<Source = Source>,
-		Source: InputSource,
-		Source::Type: SuggestDispatch<Source>,
+		I: IntoInputSource,
+		<I::Source as InputSource>::Type: SuggestDispatch<I::Source>,
 		Children: SuggestibleNode<Ctx>,
 	{
-		input.into_input_source().map(|s| <Source::Type as SuggestDispatch<Source>>::suggest(&s, context, &self.children))
+		input
+			.into_suggestion_source()
+			.map(|s| <<I::Source as InputSource>::Type as SuggestDispatch<I::Source>>::suggest(&s, context, &self.children))
 	}
 
 	#[cfg(feature = "async-suggestions")]
 	#[inline(always)]
-	pub async fn suggest<'c, Ctx, Source, I>(&'c self, context: &'c Ctx, input: I) -> Result<Vec<Cow<'c, str>>, I::Error>
+	pub async fn suggest<'c, Ctx, I>(&'c self, context: &'c Ctx, input: I) -> Result<Vec<Cow<'c, str>>, I::Error>
 	where
-		I: IntoInputSource<Source = Source>,
-		Source: InputSource,
-		Source::Type: SuggestDispatch<Source>,
+		I: IntoInputSource,
+		<I::Source as InputSource>::Type: SuggestDispatch<I::Source>,
 		Ctx: Sync,
 		Children: SuggestibleNode<Ctx>,
 	{
 		// Can't use stupid .map because the borrow checker is too dumb to understand that the closure doesn't capture `source`.
-		match input.into_input_source() {
-			Ok(source) => Ok(<Source::Type as SuggestDispatch<Source>>::suggest(&source, context, &self.children).await),
+		match input.into_suggestion_source() {
+			Ok(source) => Ok(<<I::Source as InputSource>::Type as SuggestDispatch<I::Source>>::suggest(&source, context, &self.children).await),
 			Err(e) => Err(e),
 		}
 	}

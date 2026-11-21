@@ -304,7 +304,18 @@ pub const trait IntoInputSource {
 	type Source: [const] InputSource;
 	type Error: IntoDispatchError;
 
+	/// Converts the input into an input source, which can be used by the command parser.
 	fn into_input_source(self) -> Result<Self::Source, Self::Error>;
+
+	/// Converts input for suggestions, preserving an empty current token after trailing whitespace.
+	/// By default, pre-tokenized inputs use the same tokens as command dispatch.
+	#[inline(always)]
+	fn into_suggestion_source(self) -> Result<Self::Source, Self::Error>
+	where
+		Self: Sized,
+	{
+		self.into_input_source()
+	}
 }
 
 // region  IntoInputSource impls
@@ -348,26 +359,57 @@ impl IntoInputSource for String {
 
 	#[inline(always)]
 	fn into_input_source(self) -> Result<Vec<String>, Self::Error> {
-		Ok(self.split_whitespace().map(|s| s.to_string()).collect())
+		Ok(self.split_ascii_whitespace().map(|s| s.to_string()).collect())
+	}
+
+	#[inline(always)]
+	fn into_suggestion_source(self) -> Result<Self::Source, Self::Error> {
+		let trailing_whitespace = self.chars().last().is_some_and(char::is_whitespace);
+		let mut tokens: Vec<String> = self.split_ascii_whitespace().map(str::to_owned).collect();
+		if trailing_whitespace {
+			tokens.push(String::new());
+		}
+		Ok(tokens)
 	}
 }
+
 impl<'a> IntoInputSource for &'a String {
 	type Source = Vec<&'a str>;
 	type Error = !;
 
 	#[inline(always)]
 	fn into_input_source(self) -> Result<Self::Source, Self::Error> {
-		Ok(self.split_whitespace().collect())
+		Ok(self.split_ascii_whitespace().collect())
+	}
+
+	#[inline(always)]
+	fn into_suggestion_source(self) -> Result<Self::Source, Self::Error> {
+		Ok(suggestion_tokens(self))
 	}
 }
+
 impl<'a> IntoInputSource for &'a str {
 	type Source = Vec<&'a str>;
 	type Error = !;
 
 	#[inline(always)]
 	fn into_input_source(self) -> Result<Self::Source, Self::Error> {
-		Ok(self.split_whitespace().collect())
+		Ok(self.split_ascii_whitespace().collect())
 	}
+
+	#[inline(always)]
+	fn into_suggestion_source(self) -> Result<Self::Source, Self::Error> {
+		Ok(suggestion_tokens(self))
+	}
+}
+
+#[inline(always)]
+fn suggestion_tokens(input: &str) -> Vec<&str> {
+	let mut tokens: Vec<&str> = input.split_ascii_whitespace().collect();
+	if input.as_bytes().last().is_some_and(u8::is_ascii_whitespace) {
+		tokens.push("");
+	}
+	tokens
 }
 
 // Reflexive impl for any type that implements InputSource, so that it can be used directly as an input source.
