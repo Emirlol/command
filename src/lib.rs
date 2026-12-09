@@ -10,7 +10,7 @@
 	const_trait_impl,
 	iter_intersperse,
 	min_specialization,
-	unsized_const_params
+	unsized_const_params,
 )]
 #![cfg_attr(not(feature = "async-suggestions"), feature(const_path_separators))]
 
