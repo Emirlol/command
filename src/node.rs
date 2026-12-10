@@ -7,6 +7,8 @@ mod literal;
 pub use literal::*;
 mod literal_aliases;
 pub use literal_aliases::*;
+mod var_argument;
+pub use var_argument::*;
 mod argument;
 pub use argument::*;
 mod exec;

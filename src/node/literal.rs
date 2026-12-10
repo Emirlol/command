@@ -4,21 +4,7 @@ use std::{
 };
 
 use crate::{
-	DispatchError,
-	ExecutableNode,
-	HeadInspect,
-	Input,
-	InputSource,
-	InspectChild,
-	InspectMissingChild,
-	InspectableNode,
-	InspectionError,
-	NodeInspector,
-	NodeKind,
-	NodeMetadata,
-	RecoverableError,
-	SuggestibleNode,
-	WriteNode,
+	DEFAULT_DESCRIPTION, DispatchError, ExecutableNode, HeadInspect, Input, InputSource, InspectChild, InspectMissingChild, InspectableNode, InspectionError, NodeInspector, NodeKind, NodeMetadata, RecoverableError, SuggestibleNode, WriteNode,
 };
 
 /// A literal node, matched by a single string literal.
@@ -32,7 +18,7 @@ impl<const NAME: &'static str, Children, const DESCRIPTION: &'static str> WriteN
 	where
 		Buf: Write,
 	{
-		write!(buf, "{NAME}: {}", if DESCRIPTION.is_empty() { "No description provided." } else { DESCRIPTION })
+		write!(buf, "{NAME}: {}", if DESCRIPTION.is_empty() { DEFAULT_DESCRIPTION } else { DESCRIPTION })
 	}
 }
 

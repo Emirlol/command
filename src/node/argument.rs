@@ -7,24 +7,7 @@ use std::{
 };
 
 use crate::{
-	ArgParser,
-	DispatchError,
-	ExecutableNode,
-	HeadInspect,
-	Input,
-	InputSource,
-	InspectChild,
-	InspectMissingChild,
-	InspectableNode,
-	InspectionError,
-	NoSuggestions,
-	NodeInspector,
-	NodeKind,
-	NodeMetadata,
-	RecoverableError,
-	SuggestibleNode,
-	SuggestionProvider,
-	WriteNode,
+	ArgParser, DEFAULT_DESCRIPTION, DispatchError, ExecutableNode, HeadInspect, Input, InputSource, InspectChild, InspectMissingChild, InspectableNode, InspectionError, NoSuggestions, NodeInspector, NodeKind, NodeMetadata, RecoverableError, SuggestibleNode, SuggestionProvider, WriteNode,
 };
 
 pub struct Argument<const NAME: &'static str, Parser, Children, const DESCRIPTION: &'static str = "", Suggester = NoSuggestions> {
@@ -44,7 +27,7 @@ where
 	{
 		let value_type = crate::inspect::argument_type_name::<Parser::Output>();
 
-		write!(buf, "<{NAME}: {value_type}>: {}", if DESCRIPTION.is_empty() { "No description provided." } else { DESCRIPTION })
+		write!(buf, "<{NAME}: {value_type}>: {}", if DESCRIPTION.is_empty() { DEFAULT_DESCRIPTION } else { DESCRIPTION })
 	}
 }
 

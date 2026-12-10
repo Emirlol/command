@@ -4,21 +4,7 @@ use std::{
 };
 
 use crate::{
-	DispatchError,
-	ExecutableNode,
-	HeadInspect,
-	Input,
-	InputSource,
-	InspectChild,
-	InspectMissingChild,
-	InspectableNode,
-	InspectionError,
-	LiteralKind,
-	NodeInspector,
-	NodeMetadata,
-	RecoverableError,
-	SuggestibleNode,
-	WriteNode,
+	DEFAULT_DESCRIPTION, DispatchError, ExecutableNode, HeadInspect, Input, InputSource, InspectChild, InspectMissingChild, InspectableNode, InspectionError, LiteralKind, NodeInspector, NodeMetadata, RecoverableError, SuggestibleNode, WriteNode,
 };
 
 /// A literal node that can have match multiple string literals.
@@ -52,7 +38,7 @@ impl<const NAMES: &'static [&'static str], Children, const DESCRIPTION: &'static
 		Buf: Write,
 	{
 		let names = NAMES.join(" | ");
-		write!(buf, "{names}: {}", if DESCRIPTION.is_empty() { "No description provided." } else { DESCRIPTION })
+		write!(buf, "{names}: {}", if DESCRIPTION.is_empty() { DEFAULT_DESCRIPTION } else { DESCRIPTION })
 	}
 }
 

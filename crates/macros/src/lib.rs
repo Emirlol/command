@@ -27,6 +27,7 @@ mod kw {
 
 	custom_keyword!(literal);
 	custom_keyword!(argument);
+	custom_keyword!(var);
 	custom_keyword!(executes);
 	custom_keyword!(flags);
 	custom_keyword!(option);
@@ -163,7 +164,7 @@ impl Parse for CommandTree {
 		let mut executor = None;
 
 		loop {
-			if input.peek(kw::literal) || input.peek(kw::argument) {
+			if input.peek(kw::literal) || input.peek(kw::argument) || input.peek(kw::var) {
 				root_nodes.push(input.parse()?);
 			} else if input.peek(kw::executes) {
 				if executor.is_some() {
@@ -394,6 +395,7 @@ enum CommandNode {
 		executor: Option<Executor>,
 	},
 	Argument {
+		variadic: bool,
 		name: LitStr,
 		description: Expr,
 		suggestions: Option<Expr>,
@@ -430,7 +432,7 @@ impl Parse for CommandNode {
 				braced!(content in input);
 
 				loop {
-					if content.peek(kw::literal) || content.peek(kw::argument) {
+					if content.peek(kw::literal) || content.peek(kw::argument) || content.peek(kw::var) {
 						children.push(content.parse()?);
 					} else if content.peek(kw::description) {
 						if description.is_some() {
@@ -468,7 +470,11 @@ impl Parse for CommandNode {
 				children,
 				executor,
 			})
-		} else if input.peek(kw::argument) {
+		} else if input.peek(kw::argument) || input.peek(kw::var) {
+			let variadic = input.peek(kw::var);
+			if variadic {
+				input.parse::<kw::var>()?;
+			}
 			let _argument: kw::argument = input.parse()?;
 			let name: LitStr = input.parse()?;
 			let _colon: Colon = input.parse()?;
@@ -493,7 +499,7 @@ impl Parse for CommandNode {
 				braced!(content in input);
 
 				loop {
-					if content.peek(kw::literal) || content.peek(kw::argument) {
+					if content.peek(kw::literal) || content.peek(kw::argument) || content.peek(kw::var) {
 						children.push(content.parse()?);
 					} else if content.peek(kw::description) {
 						if description.is_some() {
@@ -518,8 +524,20 @@ impl Parse for CommandNode {
 						break;
 					}
 				}
+				if variadic && !content.is_empty() {
+					return Err(content.error("Expected `description`, `suggestions`, or `executes` in a variadic argument"));
+				}
 			}
 
+			if variadic {
+				if !children.is_empty() {
+					return Err(input.error("Variadic arguments are terminal and cannot have child nodes"));
+				}
+				if executor.is_none() {
+					return Err(input.error("Variadic arguments require an executor via `executes`"));
+				}
+			}
+			
 			if children.is_empty() && executor.is_none() {
 				return Err(input.error("Argument node must have either an executor via `executes` or child nodes"));
 			}
@@ -532,6 +550,7 @@ impl Parse for CommandNode {
 			children.validate_nodes(&input)?;
 
 			Ok(CommandNode::Argument {
+				variadic,
 				name,
 				description: description.unwrap_or_else(|| syn::parse_quote! { "" }),
 				suggestions,
@@ -540,7 +559,7 @@ impl Parse for CommandNode {
 				executor,
 			})
 		} else {
-			Err(input.error("Expected `literal` or `argument`"))
+			Err(input.error("Expected `literal` or `argument` or `var argument`"))
 		}
 	}
 }
@@ -576,6 +595,7 @@ impl ToTokens for CommandNode {
 				}
 			}
 			CommandNode::Argument {
+				variadic,
 				name,
 				description,
 				suggestions,
@@ -585,6 +605,15 @@ impl ToTokens for CommandNode {
 			} => {
 				let parser_default = quote! { <#parser_type as Default>::default() };
 
+				if *variadic {
+					let expr = executor.as_ref().expect("variadic executor validated during parsing").expr_tokens();
+					let node = match suggestions {
+						Some(suggester) => quote! { #crate_path::VarArgument::<#name, #parser_type, _, { #description }, _>::with_suggestions(#parser_default, #expr, #suggester) },
+						None => quote! { #crate_path::VarArgument::<#name, #parser_type, _, { #description }>::new(#parser_default, #expr) },
+					};
+					tokens.extend(node);
+					return;
+				}
 				let child = match executor {
 					Some(executor) => match children.root_nodes.len() {
 						0 => quote! { #executor },
@@ -683,6 +712,32 @@ impl ToTokens for Executor {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn variadic_nodes_require_an_executor_and_reject_children() {
+		for invalid in [
+			quote! { var argument "items": StringParser {} },
+			quote! { var argument "items": StringParser { description { "Items" } } },
+			quote! { var argument "items": StringParser { literal "child" executes run } },
+			quote! { var argument "items": StringParser { executes run argument "child": StringParser executes run } },
+			quote! { var argument "items": StringParser { executes run var argument "child": StringParser executes run } },
+			quote! { var literal "items" executes run },
+			quote! { var var argument "items": StringParser executes run },
+		] {
+			assert!(syn::parse2::<CommandTree>(invalid).is_err());
+		}
+		let missing = syn::parse2::<CommandTree>(quote! { var argument "items": StringParser {} }).err().unwrap();
+		assert!(missing.to_string().contains("require an executor"));
+		let tree = syn::parse2::<CommandTree>(quote! { var argument "items": StringParser executes flags run }).unwrap();
+		assert!(tree.validate_executors(false).is_err());
+		assert!(
+			syn::parse2::<CommandTree>(quote! {
+				argument "items": StringParser executes run
+				var argument "items": StringParser executes run
+			})
+			.is_err()
+		);
+	}
 
 	#[test]
 	fn root_executor_parsing_and_validation() {

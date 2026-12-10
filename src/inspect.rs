@@ -77,6 +77,11 @@ fn push_typed_placeholder(output: &mut String, prefix: &str, value_type: &str) {
 
 #[inline(always)]
 fn push_argument_placeholder(output: &mut String, placeholder: &str) {
+	if let Some(single) = placeholder.strip_suffix("...") {
+		push_argument_placeholder(output, single);
+		push_styled(output, "...", HelpStyle::Placeholder);
+		return;
+	}
 	if let Some((name, value_type)) = placeholder.strip_prefix('<').and_then(|inner| inner.strip_suffix('>')).and_then(|inner| inner.split_once(": ")) {
 		let prefix_len = name.len() + 3;
 		push_typed_placeholder(output, &placeholder[..prefix_len], value_type);
@@ -95,10 +100,27 @@ fn push_styled_usage(output: &mut String, usage: &str) {
 			push_styled(output, placeholder, HelpStyle::Heading);
 			return;
 		};
-		push_argument_placeholder(output, &placeholder[..=end]);
-		remaining = &placeholder[end + 1..];
+		let end = end + 1 + if placeholder[end + 1..].starts_with("...") { 3 } else { 0 };
+		push_argument_placeholder(output, &placeholder[..end]);
+		remaining = &placeholder[end..];
 	}
 	push_styled(output, remaining, HelpStyle::Heading);
+}
+
+/// Separates a typed argument placeholder (including repetition) from its description.
+fn split_argument_help(line: &str) -> Option<(&str, &str)> {
+	if !line.starts_with('<') {
+		return None;
+	}
+	line.match_indices('>').find_map(|(end, _)| {
+		if line[end..].starts_with(">...: ") {
+			Some((&line[..end + 4], &line[end + 6..]))
+		} else if line[end..].starts_with(">: ") {
+			Some((&line[..end + 1], &line[end + 3..]))
+		} else {
+			None
+		}
+	})
 }
 
 /// Formats inspected command metadata as a concise help page.
@@ -110,7 +132,24 @@ pub(crate) fn format_help_output(tree_output: &str, path: &[&str], executable_wi
 	push_styled(&mut output, "Usage:", HelpStyle::Heading);
 	output.push('\n');
 	output.push_str("  ");
-	let usage = if path.is_empty() && executable_without_input {
+	let root_variadic = if tree_output.lines().count() == 1 {
+		split_argument_help(tree_output.trim())
+			.map(|(placeholder, _)| placeholder)
+			.filter(|placeholder| placeholder.ends_with("..."))
+	} else {
+		None
+	};
+	let usage = if let Some(placeholder) = root_variadic {
+		let mut usage = if has_flags { "[flags] ".to_owned() } else { String::new() };
+		if executable_without_input {
+			usage.push('[');
+		}
+		usage.push_str(placeholder);
+		if executable_without_input {
+			usage.push(']');
+		}
+		usage
+	} else if path.is_empty() && executable_without_input {
 		match (tree_output.is_empty(), has_flags) {
 			(true, false) => "(no arguments)".to_owned(),
 			(true, true) => "[flags]".to_owned(),
@@ -131,9 +170,10 @@ pub(crate) fn format_help_output(tree_output: &str, path: &[&str], executable_wi
 			let content = line.trim_start();
 			output.push_str(indent);
 			if content.starts_with('<') {
-				if let Some(end) = content.find(">: ") {
-					push_argument_placeholder(&mut output, &content[..=end]);
-					output.push_str(&content[end + 1..]);
+				if let Some((placeholder, description)) = split_argument_help(content) {
+					push_argument_placeholder(&mut output, placeholder);
+					output.push_str(": ");
+					output.push_str(description);
 				} else {
 					output.push_str(content);
 				}
@@ -208,9 +248,9 @@ fn format_usage(tree_output: &str, path: &[&str]) -> String {
 				if indent <= argument_indent {
 					break;
 				}
-				if let Some(end) = content.find(">: ") {
+				if let Some((placeholder, _)) = split_argument_help(content) {
 					usage.push(' ');
-					usage.push_str(&content[..=end]);
+					usage.push_str(placeholder);
 					argument_indent = indent;
 				}
 			} else {
@@ -342,37 +382,40 @@ impl CombineInspect<HeadInspect> for NoneInspect {
 impl CombineInspect<TailInspect> for NoneInspect {
 	type Output = TailInspect;
 }
+impl CombineInspect<BothInspect> for NoneInspect {
+	type Output = BothInspect;
+}
+
 impl CombineInspect<NoneInspect> for HeadInspect {
 	type Output = HeadInspect;
 }
+impl CombineInspect<HeadInspect> for HeadInspect {
+	type Output = BothInspect;
+}
+impl CombineInspect<TailInspect> for HeadInspect {
+	type Output = BothInspect;
+}
+impl CombineInspect<BothInspect> for HeadInspect {
+	type Output = BothInspect;
+}
+
 impl CombineInspect<NoneInspect> for TailInspect {
 	type Output = TailInspect;
 }
 impl CombineInspect<HeadInspect> for TailInspect {
 	type Output = BothInspect;
 }
-impl CombineInspect<TailInspect> for HeadInspect {
-	type Output = BothInspect;
-}
-impl CombineInspect<HeadInspect> for HeadInspect {
-	type Output = BothInspect;
-}
 impl CombineInspect<TailInspect> for TailInspect {
 	type Output = BothInspect;
 }
-impl CombineInspect<BothInspect> for NoneInspect {
+impl CombineInspect<BothInspect> for TailInspect {
 	type Output = BothInspect;
 }
+
 impl CombineInspect<NoneInspect> for BothInspect {
 	type Output = BothInspect;
 }
-impl CombineInspect<BothInspect> for HeadInspect {
-	type Output = BothInspect;
-}
 impl CombineInspect<HeadInspect> for BothInspect {
-	type Output = BothInspect;
-}
-impl CombineInspect<BothInspect> for TailInspect {
 	type Output = BothInspect;
 }
 impl CombineInspect<TailInspect> for BothInspect {

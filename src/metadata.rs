@@ -16,3 +16,5 @@ pub trait NodeMetadata {
 	type Inspect: InspectCapability;
 	type Kind: NodeKind;
 }
+
+pub(crate) const DEFAULT_DESCRIPTION: &'static str = "No description provided.";

@@ -23,7 +23,7 @@ pub struct CommandContext<'a, App, Values> {
 	flags: &'a Values,
 }
 
-impl<'a, App, Values> CommandContext<'a, App, Values> {
+const impl<'a, App, Values> CommandContext<'a, App, Values> {
 	#[inline(always)]
 	pub fn new(app: &'a mut App, flags: &'a Values) -> Self { Self { app, flags } }
 
@@ -38,18 +38,21 @@ impl<'a, App, Values> CommandContext<'a, App, Values> {
 	pub fn split(&mut self) -> (&mut App, &Values) { (self.app, self.flags) }
 
 	/// Gets a flag by its long name. The second generic argument is inferred.
+	#[inline(always)]
 	pub fn flag<const NAME: &'static str, Index>(&self) -> &<Values as FlagGet<NAME, Index>>::Value
 	where
-		Values: FlagGet<NAME, Index>,
+		Values: [const] FlagGet<NAME, Index>,
 	{
 		self.flags.get()
 	}
 }
 
 pub struct AppOnly<F>(pub F);
-impl<F> AppOnly<F> {
-	pub const fn new(inner: F) -> Self { Self(inner) }
+
+const impl<F> AppOnly<F> {
+	pub fn new(inner: F) -> Self { Self(inner) }
 }
+
 impl<App, Values, Stack, F> Executor<CommandContext<'_, App, Values>, Stack> for AppOnly<F>
 where
 	F: Executor<App, Stack>,
@@ -61,9 +64,17 @@ where
 
 pub struct FlagValue<const NAME: &'static str, T>(pub T);
 
+/// Helper trait to statically get a flag value by its long name without doing a runtime search.
 pub const trait FlagGet<const NAME: &'static str, Index> {
+	/// The type of the value this Flag holds.
+	///
+	/// This is generally:
+	/// - `Option<T>` for optional flags without defaults,
+	/// - `T` for flags with defaults, or
+	/// - `bool` for switches.
 	type Value;
 
+	/// Gets the value of the flag with the given long name.
 	fn get(&self) -> &Self::Value;
 }
 
@@ -74,8 +85,10 @@ pub struct NoDefault;
 
 /// Trait for flags to specify how their defaults will be handled.
 pub const trait FlagDefault<T> {
+	/// The output type of the flag after parsing and default handling.
 	type Value;
 
+	/// Decides how to handle a parsed value, or the lack thereof.
 	fn finish(&self, parsed: Option<T>) -> Self::Value;
 }
 
@@ -145,6 +158,7 @@ const impl<const NAME: &'static str, const SHORT: u8, P> OptionFlag<NAME, SHORT,
 }
 
 const impl<const NAME: &'static str, const SHORT: u8, P, D, S> OptionFlag<NAME, SHORT, P, D, S> {
+	#[inline(always)]
 	pub fn new_full(parser: P, description: &'static str, default: D, suggestions: S) -> Self {
 		Self {
 			parser,
@@ -321,7 +335,11 @@ impl<const NAME: &'static str, const SHORT: u8> FlagParser for SwitchFlag<NAME, 
 pub(crate) const HELP_FLAG: SwitchFlag<"help", b'\0'> = SwitchFlag::new("Show help for the selected command");
 
 /// Borrow retained tokens; the source and parsing state remain owned by Root.
-pub(crate) fn strip_flags<'a, S: InputSource, F: FlagParser>(flags: &F, source: &'a S, state: &mut F::State) -> Result<Vec<&'a str>, CommandError> {
+pub(crate) fn strip_flags<'a, S, F>(flags: &F, source: &'a S, state: &mut F::State) -> Result<Vec<&'a str>, CommandError>
+where
+	S: InputSource,
+	F: FlagParser,
+{
 	let mut remaining = Vec::with_capacity(source.len());
 	let mut index = 0;
 	while let Some(token) = source.get(index) {
@@ -367,11 +385,14 @@ fn suggest_flag_names<const NAME: &'static str, const SHORT: u8>(prefix: &str, o
 // region FlagCompletion
 
 #[cfg(not(feature = "async-suggestions"))]
-/// Completion of a flag occurrence. Completed values are parsed immediately;
-/// only `value_prefix` is unfinished and may invoke a suggestion provider.
+/// Completion of a flag occurrence.
+///
+/// Completed values are parsed immediately; only `value_prefix` is unfinished and may invoke a suggestion provider.
 pub trait FlagCompletion<Ctx>: FlagParser {
+	/// Attempts to complete a flag spelling, its optional value and any suggestions, updating the state.
 	fn try_complete<'c>(&'c self, ctx: &'c Ctx, flag: FlagToken<'_>, next: Option<&str>, value_prefix: Option<&str>, state: &mut Self::State) -> Result<FlagCompletionResult<'c>, CommandError>;
 
+	/// Suggests flag names for this flag or tuple of flags, if the state indicates the flag has not been parsed yet.
 	fn suggest_names(&self, state: &Self::State, prefix: &str, output: &mut Vec<Cow<'_, str>>);
 }
 
@@ -443,9 +464,14 @@ impl<Ctx, const NAME: &'static str, const SHORT: u8> FlagCompletion<Ctx> for Swi
 }
 
 #[cfg(feature = "async-suggestions")]
-/// Completion of a flag occurrence. Completed values are parsed immediately;
-/// only `value_prefix` is unfinished and may invoke a suggestion provider.
-pub trait FlagCompletion<Ctx: Sync>: FlagParser + Sync {
+/// Completion of a flag occurrence.
+///
+/// Completed values are parsed immediately; only `value_prefix` is unfinished and may invoke a suggestion provider.
+pub trait FlagCompletion<Ctx>: FlagParser + Sync
+where
+	Ctx: Sync,
+{
+	/// Attempts to complete a flag spelling, its optional value and any suggestions, updating the state.
 	fn try_complete<'c>(
 		&'c self,
 		ctx: &'c Ctx,
@@ -455,19 +481,19 @@ pub trait FlagCompletion<Ctx: Sync>: FlagParser + Sync {
 		state: &mut Self::State,
 	) -> impl Future<Output = Result<FlagCompletionResult<'c>, CommandError>> + Send;
 
+	/// Suggests flag names for this flag or tuple of flags, if the state indicates the flag has not been parsed yet.
 	fn suggest_names(&self, state: &Self::State, prefix: &str, output: &mut Vec<Cow<'_, str>>);
 }
 
 #[cfg(feature = "async-suggestions")]
-impl<Ctx: Sync, const NAME: &'static str, const SHORT: u8, P, D, S> FlagCompletion<Ctx> for OptionFlag<NAME, SHORT, P, D, S>
+impl<Ctx, const NAME: &'static str, const SHORT: u8, P, D, S> FlagCompletion<Ctx> for OptionFlag<NAME, SHORT, P, D, S>
 where
-	P: ArgParser,
-	P::Error: std::fmt::Display,
-	D: FlagDefault<P::Output>,
-	S: SuggestionProvider<Ctx>,
-	P: Sync,
-	D: Sync,
+	P: ArgParser + Sync,
 	P::Output: Send,
+	P::Error: std::fmt::Display,
+	D: FlagDefault<P::Output> + Sync,
+	S: SuggestionProvider<Ctx>,
+	Ctx: Sync,
 {
 	#[inline(always)]
 	fn try_complete<'c>(
@@ -518,7 +544,10 @@ where
 }
 
 #[cfg(feature = "async-suggestions")]
-impl<Ctx: Sync, const NAME: &'static str, const SHORT: u8> FlagCompletion<Ctx> for SwitchFlag<NAME, SHORT> {
+impl<Ctx, const NAME: &'static str, const SHORT: u8> FlagCompletion<Ctx> for SwitchFlag<NAME, SHORT>
+where
+	Ctx: Sync,
+{
 	#[inline(always)]
 	fn try_complete<'c>(
 		&'c self,

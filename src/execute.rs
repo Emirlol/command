@@ -6,6 +6,7 @@ use command::{
 
 pub trait Executor<Ctx, Stack> {
 	type Error: std::error::Error + Send + Sync;
+
 	fn run(&self, ctx: &mut Ctx, stack: Stack) -> Result<(), Self::Error>;
 }
 

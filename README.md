@@ -150,6 +150,26 @@ There are a few rules to the macro:
 - A node's children may only be all `literal` or all `argument` types. You cannot mix them in the same scope. This is to prevent ambiguity in the command tree during parsing.
 - Inputs will be parsed one at a time, in the order that children are defined within the macro (top-to-bottom execution). If a child node fails to parse the input (i.e., it's not the right input for an `argument` node) or doesn't match a literal node, the next child will attempt to parse the same input.
 
+### Variadic arguments
+
+Use `var argument` to parse **one or more** remaining positional tokens into a `Box<[Parser::Output]>`. A variadic node is terminal: it must declare an executor and cannot have child nodes.
+
+```rust,ignore
+let commands = command! {
+    literal "sum" {
+        var argument "values": I32Parser
+            description "Numbers to add"
+            executes |_: &mut (), values: Box<[i32]>| {
+                println!("{}", values.iter().sum::<i32>());
+                Ok::<(), std::convert::Infallible>(())
+            }
+    }
+};
+commands.run(&mut (), "sum 1 2 3")?;
+```
+
+Missing values produce `IncompleteCommand`. Failure to parse the first token permits another sibling argument to match; after the first successful value, a later parse failure stops execution immediately. A parent or root executor can handle the no-value case. As flags are removed before dispatch, flags can be between var arg tokens, and `--` allows subsequent values to begin with a dash.
+
 ## Examples
 
 Example command tree definitions can be found in [examples](./examples).
@@ -194,11 +214,12 @@ let commands = command! {
 
 There are 2 types of flags: `option` and `switch`.
 
-- `option` flag needs a value to be provided, which will be parsed via the provided `ArgParser`, and can customize its default value if the flag is not set.
+- `option` flag needs a value to be provided, which will be parsed via the provided `ArgParser`, and can customize its default value if the flag is not present.
   - Macro declaration:
-    - `option "name" | 'n': ParserType;
+    - `option "name" | 'n': ParserType;`
     - Attributes can be defined inline:
       `option "name" | 'n': ParserType default DefaultExpression description "Description of the option" suggestions ProviderExpression;`
+      If you want to use the `Default` impl of the value type instead of providing an expression, you can end the attributes with `default;`. It has to be the last attribute in this case.
     - Or in a block:
       ```rust,ignore
       option "name" | 'n': ParserType {
@@ -244,10 +265,13 @@ Flag specs live in the `Root` node, as `Root<Children, Flags>`.
 let candidates = command.suggest(&context, &["user", "ad"]);
 ```
 
-Literal names and aliases that start with the prefix are returned.
-Argument nodes can use `Argument::with_suggestions(parser, children, provider)` or the macro's `suggestions ProviderExpression` clause to provide finite or context-dependent candidates.
-The default `Argument::new` uses `NoSuggestions` which returns no candidates.
-Suggestion providers receive immutable application context for possible use in generating the suggestions (e.g., database queries, API calls, table lookups) and must not perform command side effects.
+Literal names and aliases that start with the prefix are returned. This can also with flag names.
+
+The values of argument nodes and option-type flags can also be completed via the use of a `SuggestionProvider` implementation. This can be done via the `suggestions ProviderExpression;` clause to provide finite or context-dependent candidates.
+
+By default, argument nodes and option-type flags have no suggestions, and will return an empty list of candidates.
+
+Suggestion providers receive immutable application context for possible use in generating the suggestions (e.g., database queries, API calls, table lookups) and must not cause side effects.
 
 By default, providers and traversal are synchronous. Enable the `async-suggestions` feature to use async providers and await `Root::suggest`.
 Async flag completion retains parsed values while awaiting a provider, so those values must be `Send`, and the flag specs must be `Sync`.

@@ -29,6 +29,7 @@ use command::{
 	StringParser,
 	SwitchFlag,
 	U32Parser,
+	VarArgument,
 };
 use macros::command;
 
@@ -59,8 +60,9 @@ fn main() -> io::Result<()> {
 				Ok::<_, Infallible>(())
 			}
 		}
-		literal "echo" description "Print one word" {
-			argument "text": StringParser description "Text to print" executes flags |ctx: &mut CommandContext<'_, DemoState, _>, text: String| {
+		literal "echo" description "Print one or more words" {
+			var argument "text": StringParser description "Words to print" executes flags |ctx: &mut CommandContext<'_, DemoState, _>, text: Box<[String]>| {
+				let text = text.join(" ");
 				let mut text = format!("{}{text}", ctx.flag::<"prefix", _>());
 				if *ctx.flag::<"uppercase", _>() { text = text.to_uppercase(); }
 				for _ in 0..*ctx.flag::<"repeat", _>() { println!("{text}"); }
