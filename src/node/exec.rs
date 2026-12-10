@@ -45,6 +45,8 @@ where
 impl<F> NodeMetadata for Exec<F> {
 	type Inspect = NoneInspect;
 	type Kind = NoInspectKind;
+
+	const EXECUTABLE_WITHOUT_INPUT: bool = true;
 }
 
 impl<Ctx, Stack, Source, F> ExecutableNode<Ctx, Stack, Source> for Exec<F>
@@ -65,8 +67,12 @@ where
 
 impl<Source: InputSource, F> InspectableNode<Source> for Exec<F> {
 	#[inline(always)]
-	fn inspect(&self, _inspector: &mut NodeInspector, _input: &mut Input<Source>) -> Result<(), InspectionError> {
-		Err(InspectionError::IncompleteCommand)
+	fn inspect(&self, _inspector: &mut NodeInspector, input: &mut Input<Source>) -> Result<(), InspectionError> {
+		if input.has_remaining() {
+			Err(InspectionError::UnknownCommand { offset: input.offset })
+		} else {
+			Ok(())
+		}
 	}
 }
 

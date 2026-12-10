@@ -105,12 +105,21 @@ fn push_styled_usage(output: &mut String, usage: &str) {
 ///
 /// The `path` is the command path selected after the `help` command. With the
 /// `ansi` feature enabled, the returned string contains ANSI escape codes.
-pub(crate) fn format_help_output(tree_output: &str, path: &[&str]) -> String {
+pub(crate) fn format_help_output(tree_output: &str, path: &[&str], executable_without_input: bool, has_flags: bool) -> String {
 	let mut output = String::with_capacity(tree_output.len() + 64);
 	push_styled(&mut output, "Usage:", HelpStyle::Heading);
 	output.push('\n');
 	output.push_str("  ");
-	let usage = format_usage(tree_output, path);
+	let usage = if path.is_empty() && executable_without_input {
+		match (tree_output.is_empty(), has_flags) {
+			(true, false) => "(no arguments)".to_owned(),
+			(true, true) => "[flags]".to_owned(),
+			(false, false) => "[<command> [<arguments>...]]".to_owned(),
+			(false, true) => "[flags] [<command> [<arguments>...]]".to_owned(),
+		}
+	} else {
+		format_usage(tree_output, path)
+	};
 	push_styled_usage(&mut output, &usage);
 	output.push_str("\n\n");
 

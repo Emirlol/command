@@ -84,10 +84,16 @@ pub fn command(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 struct CommandTree {
 	root_nodes: Vec<CommandNode>,
 	flags: Vec<FlagNode>,
+	executor: Option<Executor>,
 }
 
 impl CommandTree {
 	fn validate_executors(&self, flagged: bool) -> syn::Result<()> {
+		if let Some(executor) = &self.executor {
+			if executor.use_flags && !flagged {
+				return Err(syn::Error::new_spanned(&executor.expr, "`executes flags` requires a root `flags` block"));
+			}
+		}
 		for node in &self.root_nodes {
 			match node {
 				CommandNode::Literal { children, executor, .. } | CommandNode::Argument { children, executor, .. } => {
@@ -104,6 +110,10 @@ impl CommandTree {
 	}
 
 	fn mark_flagged(&mut self, values: &TokenStream) {
+		if let Some(executor) = &mut self.executor {
+			executor.flagged = true;
+			executor.values_type = Some(values.clone());
+		}
 		for node in &mut self.root_nodes {
 			match node {
 				CommandNode::Literal { children, executor, .. } | CommandNode::Argument { children, executor, .. } => {
@@ -150,10 +160,16 @@ impl Parse for CommandTree {
 	fn parse(input: ParseStream) -> syn::Result<Self> {
 		let mut root_nodes = Vec::new();
 		let mut flags = None;
+		let mut executor = None;
 
 		loop {
 			if input.peek(kw::literal) || input.peek(kw::argument) {
 				root_nodes.push(input.parse()?);
+			} else if input.peek(kw::executes) {
+				if executor.is_some() {
+					return Err(input.error("Multiple root `executes` expressions are not allowed"));
+				}
+				executor = Some(input.parse()?);
 			} else if input.peek(kw::flags) {
 				if flags.is_some() {
 					return Err(input.error("Multiple `flags` blocks are not allowed"));
@@ -174,6 +190,7 @@ impl Parse for CommandTree {
 		let tree = CommandTree {
 			root_nodes,
 			flags: flags.unwrap_or_default(),
+			executor,
 		};
 		if tree.flags.len() > 25 {
 			return Err(input.error("At most 25 flags are supported"));
@@ -197,25 +214,26 @@ impl Parse for CommandTree {
 
 impl ToTokens for CommandTree {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
-		let CommandTree { root_nodes, .. } = self;
-		let len = root_nodes.len();
 		let crate_path = crate_path();
-		if len == 0 {
-			tokens.extend(quote!(#crate_path::Nil));
-		} else if len == 1 {
-			let node = &root_nodes[0];
-			tokens.extend(node.to_token_stream());
-		} else {
-			let mut nodes: Vec<_> = root_nodes.iter().map(ToTokens::to_token_stream).collect();
-
-			let mut acc = nodes.pop().unwrap(); // Safe since we're above len == 1
-			while let Some(node) = nodes.pop() {
-				acc = quote! {
-					#crate_path::Choice::new(#node, #acc)
-				};
+		if self.root_nodes.is_empty() {
+			if let Some(executor) = &self.executor {
+				executor.to_tokens(tokens);
+			} else {
+				tokens.extend(quote!(#crate_path::Nil));
 			}
+			return;
+		}
 
-			tokens.extend(acc);
+		let mut nodes = self.root_nodes.iter().rev();
+		let mut children = nodes.next().unwrap().to_token_stream();
+		for node in nodes {
+			children = quote!(#crate_path::Choice::new(#node, #children));
+		}
+		if let Some(executor) = &self.executor {
+			let expr = executor.expr_tokens();
+			tokens.extend(quote!(#crate_path::WithExec::new(#children, #expr)));
+		} else {
+			tokens.extend(children);
 		}
 	}
 }
@@ -440,6 +458,7 @@ impl Parse for CommandNode {
 			let children = CommandTree {
 				root_nodes: children,
 				flags: Vec::new(),
+				executor: None,
 			};
 			children.validate_nodes(&input)?;
 
@@ -508,6 +527,7 @@ impl Parse for CommandNode {
 			let children = CommandTree {
 				root_nodes: children,
 				flags: Vec::new(),
+				executor: None,
 			};
 			children.validate_nodes(&input)?;
 
@@ -663,6 +683,27 @@ impl ToTokens for Executor {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn root_executor_parsing_and_validation() {
+		for input in [
+			quote! { executes run flags { switch "verbose"; } literal "child" executes child },
+			quote! { flags { switch "verbose"; } executes flags run literal "child" executes child },
+			quote! { literal "child" executes child flags { switch "verbose"; } executes flags run },
+		] {
+			let mut tree = syn::parse2::<CommandTree>(input).unwrap();
+			assert!(tree.executor.is_some());
+			tree.validate_executors(true).unwrap();
+			tree.mark_flagged(&quote!((FlagValue<"verbose", bool>,)));
+			let executor = tree.executor.as_ref().unwrap();
+			assert!(executor.flagged);
+			assert!(executor.values_type.is_some());
+		}
+		let duplicate = syn::parse2::<CommandTree>(quote! { executes first executes second });
+		assert!(duplicate.err().unwrap().to_string().contains("Multiple root"));
+		let tree = syn::parse2::<CommandTree>(quote! { executes flags run }).unwrap();
+		assert!(tree.validate_executors(false).is_err());
+	}
 
 	#[test]
 	fn rejects_duplicate_flag_spellings() {

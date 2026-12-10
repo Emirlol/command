@@ -78,6 +78,9 @@ There are a few rules to the macro:
     ```
 - Each scope can optionally add an execution function with the `executes` keyword. This can be a closure expr or a function path. The expected method signature is `(&mut ContextType, {args*}) -> Result<(), {Any error type}>`.
   The args in a node will depend on the parent `argument` nodes in the execution path.
+
+  The root of the macro might also have an executor, which will be called in the case of an empty input or input with only flags. The root executor will receive the context and no arguments, as it has no parent nodes.
+
   Nodes that do not have executors can still parse inputs and delegate to the child nodes it has, but will return an `Err(CommandError::IncompleteCommand)` if it's called by itself without any trailing input or children.
   - ```rust,ignore
     literal "name" {
@@ -116,6 +119,7 @@ There are a few rules to the macro:
          }
      }
     ```
+
 - Nodes may define descriptions for the help page with the `description` keyword. This is optional, and if not defined, `No description provided.` will be printed instead.
   - The description can be any expression that evaluates to a const &'static str. This includes string literals, `concat!` expressions, r#...# raw string literals, names of const variables, etc. Preferably, the description should be a single line.
   - ```rust,ignore
@@ -152,7 +156,7 @@ Example command tree definitions can be found in [examples](./examples).
 
 ## Help
 
-`Root::run` handles the `help` command and returns its formatted help page as `Ok(Some(String))`. For ordinary commands it returns `Ok(None)` after running the executor. `run` does not write to stdout or stderr; executors control their own side effects.
+`Root::run` handles the `help` command and the `--help` flag and returns its formatted help page as `Ok(Some(String))`. For ordinary commands it returns `Ok(None)` after running the executor. `run` does not write to stdout or stderr; executors control their own side effects.
 
 If this kind of auto-help is not desired, you can use `Root::execute` to directly match and execute commands, or `Root::inspect` to get the help page for a specific command without executing it (without the `help` keyword).
 
@@ -171,20 +175,20 @@ Add one `flags` block at the root of a `command!` tree. Flags can appear before,
 
 ```rust,ignore
 let commands = command! {
-    flags {
-        option "format" | 'f': StringParser {
-            description "Output format";
-            default "text";
-            suggestions ConstSuggester::<{ &["text", "json"] }>::default();
-        }
-        switch "verbose" | 'v' description "Show details";
-    }
-    literal "show" executes flags |ctx: &mut CommandContext<'_, App, _>| {
-        let format: &String = ctx.flag::<"format", _>();
-        let verbose: &bool = ctx.flag::<"verbose", _>();
-        // ctx.app() and ctx.app_mut() access the application context.
-        Ok::<(), Infallible>(())
-    }
+  flags {
+      option "format" | 'f': StringParser {
+          description "Output format";
+          default "text";
+          suggestions ConstSuggester::<{ &["text", "json"] }>::default();
+      }
+      switch "verbose" | 'v' description "Show details";
+  }
+  literal "show" executes flags |ctx: &mut CommandContext<'_, App, _>| {
+      let format: &String = ctx.flag::<"format", _>();
+      let verbose: &bool = ctx.flag::<"verbose", _>();
+      // ctx.app() and ctx.app_mut() access the application context.
+      Ok::<(), Infallible>(())
+  }
 };
 ```
 
@@ -197,14 +201,14 @@ There are 2 types of flags: `option` and `switch`.
       `option "name" | 'n': ParserType default DefaultExpression description "Description of the option" suggestions ProviderExpression;`
     - Or in a block:
       ```rust,ignore
-          option "name" | 'n': ParserType {
-            // For options that have a default value provider:
-            default DefaultExpression;
-            // Or alternatively, to use the `Default` impl of the value type:
-            default;
-            description "Description of the option";
-            suggestions ProviderExpression;
-          }
+      option "name" | 'n': ParserType {
+        // For options that have a default value provider:
+        default DefaultExpression;
+        // Or alternatively, to use the `Default` impl of the value type:
+        default;
+        description "Description of the option";
+        suggestions ProviderExpression;
+      }
       ```
   - Expected flag syntax:
     - `--name=value` or `--name value` for long names
@@ -221,7 +225,7 @@ Short names are optional, and can be omitted if not needed. The `| 'n'` part can
 
 `--` ends flag parsing; subsequent tokens go to the command tree.
 
-Flags are optional for executors, unlike the context. An executor can opt-in to flags by adding the `flags` keyword (`executes flags ...`) to receive a `&mut CommandContext<'_, <Ctx>, _>` as the first argument instead of `&mut <Ctx>`, which holds both the app context and the parsed flag values together. A plain `executes` function only receives the app context as `&mut <Ctx>` and works in the same tree.
+Flags are optional for executors, unlike the context. An executor can opt-in to flags by adding the `flags` keyword (`executes flags ...`) to receive a `&mut CommandContext<'_, <Ctx>, _>` as the first argument instead of the usual `&mut <Ctx>`, which holds both the app context and the parsed flag values together. A plain `executes` function only receives the app context as `&mut <Ctx>` and works in the same tree as other `executes flags` nodes - the distinction is made at the executor level and different executors do not touch each other.
 The macro fills the final `_` in an inline `CommandContext` type with the generated flag value tuple.
 
 Supplying a flag twice is an error, including through its short alias.
@@ -252,12 +256,12 @@ The caller is responsible for tokenization, cursor handling, and deciding how to
 There are some convenience suggesters that are implemented for you to use, such as:
 
 - `ConstSuggester` which has a const slice of candidates, e.g. `ConstSuggestions::<{ &["one", "two", "three"] }> {}`.
-- `BoolSuggester` for `true`/`false` values (which is just `ConstSuggestions::<{ &["true", "false"] }> {}`).
+- `BoolSuggester` for `true`/`false` values (which is just sugar for `ConstSuggestions::<{ &["true", "false"] }> {}`).
 - `PathSuggester` for paths, which is strictly synchronous-only to not require a new dependency as `std::fs` is inherently synchronous.
   It uses `std::fs` to read the filesystem and return candidates that match the prefix.
   Note that it has no filters or sanitization, so it will have access to the entire filesystem the executable has access to.
-  Use with caution, and consider implementing your own `ArgParser` that wraps `PathSuggester` to filter or sanitize the results.
-  The same goes for async `PathSuggester` as well.
+  Use with caution, and consider implementing your own `SuggestionProvider` that wraps `PathSuggester` to filter or sanitize the results.
+  The same goes for async `PathSuggester` as well - implement your own if needed.
 
 If your use case is not covered, you can implement `SuggestionProvider` for your own suggestion provider. If you believe there's a very commonly-used suggestion provider but missing from the library, please open an issue.
 

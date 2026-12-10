@@ -14,18 +14,11 @@ use crate::{
 	SuggestibleNode,
 };
 
-/// A non-terminal node that can have 2 children:
-/// - The first child is the main "child" node that can be matched against
-/// - The terminal executor in case the first child node failed to match.
+/// A node with an executor for when no input remains at this position.
 ///
-/// `WithExec` can be thought of as `Choice<Child, Exec<F>>`, but it describes the intent better while having a simpler implementation.
-///
-/// This allows creating intermediary nodes that can execute a function if their child node fails to match.
-/// The main use case is for optional subcommands, where the parent node can be executed as is.
-///
-/// An example implementation might be:
-/// `help` - executes the help command which lists all possible commands
-/// `help <command>` - executes the help command for a specific command, which lists all possible subcommands and arguments for that command
+/// With remaining input, dispatch proceeds through the child node. Child errors
+/// propagate directly; they never fall back to this executor.
+/// This supports optional subcommands and arguments, including at the root.
 pub struct WithExec<Node, F> {
 	node: Node,
 	executor: F,
@@ -73,6 +66,8 @@ where
 {
 	type Inspect = <Node as NodeMetadata>::Inspect;
 	type Kind = <Node as NodeMetadata>::Kind;
+
+	const EXECUTABLE_WITHOUT_INPUT: bool = true;
 }
 
 impl<Node, F, Source> InspectableNode<Source> for WithExec<Node, F>

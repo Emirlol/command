@@ -55,6 +55,8 @@ where
 {
 	type Inspect = <<Head as NodeMetadata>::Inspect as CombineInspect<<Tail as NodeMetadata>::Inspect>>::Output;
 	type Kind = <Head as NodeMetadata>::Kind;
+
+	const EXECUTABLE_WITHOUT_INPUT: bool = Head::EXECUTABLE_WITHOUT_INPUT || Tail::EXECUTABLE_WITHOUT_INPUT;
 }
 
 impl<Ctx, Stack, Source, Head, Tail> ExecutableNode<Ctx, Stack, Source> for Choice<Head, Tail>

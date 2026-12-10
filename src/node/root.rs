@@ -60,23 +60,20 @@ impl<Children> Root<Children, ()> {
 		Children: ExecutableNode<Ctx, (), I::Source> + InspectableNode<I::Source>,
 	{
 		let mut input = Input::new(input.into_input_source()?);
-		if let Some(token) = input.peek() {
-			if token == "help" {
-				input.advance(1); // The help command can match sub-commands and show the help for those layers, so we need to remove `help` from the input before inspecting the tree.
-				let mut inspector = NodeInspector::new();
-				self.children.inspect(&mut inspector, &mut input).map_err(|error| error.into_command_error(&input))?;
-				let path = input.remaining_tokens_at(1).map(|tokens| tokens.into_iter().collect::<Vec<_>>()).unwrap_or_default();
-				let output = crate::inspect::format_help_output(&inspector.output, &path);
-				Ok(Some(output))
-			} else {
-				match self.children.execute(ctx, &mut input, ()) {
-					Ok(()) => Ok(None),
-					Err(DispatchError::Recoverable(error, _)) => Err(error.into_command_error(&input)),
-					Err(DispatchError::Fatal(error)) => Err(error),
-				}
-			}
+		if input.peek() == Some("help") {
+			input.advance(1);
+			let mut inspector = NodeInspector::new();
+			self.children.inspect(&mut inspector, &mut input).map_err(|error| error.into_command_error(&input))?;
+			
+			let path = input.remaining_tokens_at(1).map(|tokens| tokens.into_iter().collect::<Vec<_>>()).unwrap_or_default();
+			let output = crate::inspect::format_help_output(&inspector.output, &path, Children::EXECUTABLE_WITHOUT_INPUT, false);
+			Ok(Some(output))
 		} else {
-			Err(CommandError::IncompleteCommand)
+			match self.children.execute(ctx, &mut input, ()) {
+				Ok(()) => Ok(None),
+				Err(DispatchError::Recoverable(error, _)) => Err(error.into_command_error(&input)),
+				Err(DispatchError::Fatal(error)) => Err(error),
+			}
 		}
 	}
 
@@ -125,7 +122,7 @@ impl<Children> Root<Children, ()> {
 		let mut inspector = NodeInspector::new();
 		self.children.inspect(&mut inspector, &mut input)?;
 		let path = input.remaining_tokens_at(0).map(|tokens| tokens.into_iter().collect::<Vec<_>>()).unwrap_or_default();
-		Ok(crate::inspect::format_help_output(&inspector.output, &path))
+		Ok(crate::inspect::format_help_output(&inspector.output, &path, Children::EXECUTABLE_WITHOUT_INPUT, false))
 	}
 
 	// The suggest methods are generic over the error of the IntoInputSource because that's the only possible error point.
@@ -210,9 +207,11 @@ impl<Children, Specs: FlagParser> Root<Children, Specs> {
 		for<'s> Children: InspectableNode<Vec<&'s str>>,
 	{
 		let source = input.into_input_source()?;
+		
 		let specs = (&self.specs, &HELP_FLAG);
 		let mut state = specs.initial_state();
 		let remaining = strip_flags(&specs, &source, &mut state)?;
+		
 		let mut input = Input::new(remaining);
 		let help_command = input.peek() == Some("help");
 		if help_command || state.1 {
@@ -221,8 +220,6 @@ impl<Children, Specs: FlagParser> Root<Children, Specs> {
 			}
 			let output = self.inspect_parsed(&mut input).map_err(|error| error.into_command_error(&input))?;
 			Ok(Some(output))
-		} else if input.is_empty() {
-			Err(CommandError::IncompleteCommand)
 		} else {
 			self.execute_parsed(ctx, input.into_source(), state.0).map(|()| None)
 		}
@@ -252,7 +249,7 @@ impl<Children, Specs: FlagParser> Root<Children, Specs> {
 		self.children.inspect(&mut inspector, input)?;
 
 		let path = input.remaining_tokens_at(path_start).map(|tokens| tokens.into_iter().collect::<Vec<_>>()).unwrap_or_default();
-		let mut output = crate::inspect::format_help_output(&inspector.output, &path);
+		let mut output = crate::inspect::format_help_output(&inspector.output, &path, Children::EXECUTABLE_WITHOUT_INPUT, true);
 
 		crate::inspect::write_flags_help(&mut output, &(&self.specs, &HELP_FLAG));
 		Ok(output)
@@ -425,6 +422,192 @@ mod tests {
 		BoolParser,
 		StringParser,
 	};
+
+	#[test]
+	fn root_executor_runs_without_positional_input() {
+		let commands = command! {
+			executes |calls: &mut usize| { *calls += 1; Ok::<(), Infallible>(()) }
+		};
+		let mut calls = 0;
+		commands.execute(&mut calls, "").unwrap();
+		assert_eq!(commands.run(&mut calls, Vec::<String>::new()).unwrap(), None);
+		assert_eq!(calls, 2);
+		for input in ["unexpected", "one two"] {
+			assert!(matches!(commands.execute(&mut calls, input), Err(crate::CommandError::TrailingInput(_))));
+			assert!(matches!(commands.run(&mut calls, input), Err(crate::CommandError::TrailingInput(_))));
+		}
+		assert_eq!(calls, 2);
+		let help = commands.run(&mut calls, "help").unwrap().unwrap();
+		assert_eq!(plain_output(help), "Usage:\n  (no arguments)\n\n");
+		assert_eq!(calls, 2);
+		assert!(matches!(commands.inspect("unknown"), Err(crate::InspectionError::UnknownCommand { offset: 0 })));
+		assert!(matches!(commands.run(&mut calls, "help unknown"), Err(crate::CommandError::UnknownCommand(_))));
+	}
+
+	#[test]
+	fn root_executor_with_flags_receives_defaults_and_explicit_values() {
+		let commands = command! {
+			// Root executors can precede the flags declaration.
+			executes flags |ctx: &mut crate::CommandContext<'_, Vec<String>, _>| {
+				let ip = ctx.flag::<"ip", _>().clone();
+				ctx.app_mut().push(ip);
+				Ok::<(), Infallible>(())
+			}
+			flags { option "ip" | 'i': StringParser default "0.0.0.0"; }
+		};
+		let mut output = Vec::new();
+		commands.execute(&mut output, "").unwrap();
+		commands.run(&mut output, "").unwrap();
+		commands.execute(&mut output, ["--ip=192.168.1.15"]).unwrap();
+		commands.run(&mut output, vec!["-i".to_owned(), "127.0.0.1".to_owned()]).unwrap();
+		commands.run(&mut output, "--").unwrap();
+		assert_eq!(output, ["0.0.0.0", "0.0.0.0", "192.168.1.15", "127.0.0.1", "0.0.0.0"]);
+		assert!(matches!(commands.run(&mut output, "--ip"), Err(crate::CommandError::MissingFlagValue(_))));
+		assert!(matches!(commands.run(&mut output, "--unknown"), Err(crate::CommandError::UnknownFlag(_))));
+		assert!(matches!(commands.run(&mut output, "--ip=a -i=b"), Err(crate::CommandError::DuplicateFlag(_))));
+		assert!(matches!(commands.run(&mut output, "--ip=a extra"), Err(crate::CommandError::TrailingInput(_))));
+		assert!(matches!(commands.execute(&mut output, "--help"), Err(crate::CommandError::UnknownFlag(_))));
+		assert_eq!(output.len(), 5);
+	}
+
+	#[test]
+	fn root_and_child_executors_dispatch_without_fallback() {
+		let commands = command! {
+			literal "child" executes |calls: &mut Vec<&'static str>| { calls.push("child"); Ok::<(), Infallible>(()) }
+			executes |calls: &mut Vec<&'static str>| { calls.push("root"); Ok::<(), Infallible>(()) }
+		};
+		let mut calls = Vec::new();
+		commands.execute(&mut calls, "").unwrap();
+		commands.run(&mut calls, "").unwrap();
+		commands.execute(&mut calls, "child").unwrap();
+		commands.run(&mut calls, "child").unwrap();
+		for input in ["unknown", "child extra"] {
+			assert!(commands.execute(&mut calls, input).is_err());
+			assert!(commands.run(&mut calls, input).is_err());
+		}
+		assert_eq!(calls, ["root", "root", "child", "child"]);
+		assert!(plain_output(commands.inspect("").unwrap()).starts_with("Usage:\n  [<command> [<arguments>...]]\n"));
+		assert!(plain_output(commands.inspect("child").unwrap()).starts_with("Usage:\n  child\n"));
+
+		let arguments = command! {
+			executes |values: &mut Vec<i32>| { values.push(0); Ok::<(), Infallible>(()) }
+			argument "number": crate::I32Parser executes |values: &mut Vec<i32>, number: i32| { values.push(number); Ok::<(), Infallible>(()) }
+		};
+		let mut values = Vec::new();
+		arguments.run(&mut values, "").unwrap();
+		arguments.run(&mut values, "42").unwrap();
+		assert!(matches!(arguments.run(&mut values, "bad"), Err(crate::CommandError::InvalidArgument { .. })));
+		assert_eq!(values, [0, 42]);
+	}
+
+	#[test]
+	fn flagged_root_can_ignore_flags_and_have_children() {
+		let commands = command! {
+			flags { switch "verbose" | 'v'; }
+			executes |calls: &mut Vec<bool>| { calls.push(false); Ok::<(), Infallible>(()) }
+			literal "child" executes flags |ctx: &mut crate::CommandContext<'_, Vec<bool>, _>| {
+				let verbose = *ctx.flag::<"verbose", _>();
+				ctx.app_mut().push(verbose);
+				Ok::<(), Infallible>(())
+			}
+		};
+		let mut calls = Vec::new();
+		commands.execute(&mut calls, "-v").unwrap();
+		commands.run(&mut calls, "").unwrap();
+		commands.run(&mut calls, "child -v").unwrap();
+		assert!(commands.run(&mut calls, "-v unknown").is_err());
+		assert_eq!(calls, [false, false, true]);
+		let help = plain_output(commands.run(&mut calls, "--help").unwrap().unwrap());
+		assert!(help.starts_with("Usage:\n  [flags] [<command> [<arguments>...]]\n"));
+		assert!(help.contains("child:"));
+		for input in ["--help child", "child --help", "help child"] {
+			let help = plain_output(commands.run(&mut calls, input).unwrap().unwrap());
+			assert!(help.starts_with("Usage:\n  child\n"));
+		}
+		assert_eq!(calls, [false, false, true]);
+	}
+
+	#[test]
+	fn root_help_and_suggestions_do_not_execute_or_evaluate_defaults() {
+		fn forbidden_default() -> String { panic!("help and completion must not evaluate defaults") }
+		let commands = command! {
+			flags {
+				option "name": StringParser {
+					default forbidden_default();
+					suggestions crate::ConstSuggester::<{ &["alice"] }>::default();
+				}
+			}
+			executes |_: &mut ()| -> Result<(), Infallible> { panic!("help and completion must not execute") }
+		};
+		let inspected = commands.inspect("").unwrap();
+		assert!(plain_output(inspected.clone()).starts_with("Usage:\n  [flags]\n"));
+		assert!(!plain_output(inspected.clone()).contains("Commands:"));
+		#[cfg(feature = "ansi")]
+		assert!(inspected.contains("\x1b[1;32mUsage:"));
+		for input in ["help", "--help", "--name=alice --help", "--help --name=alice"] {
+			assert_eq!(commands.run(&mut (), input).unwrap().unwrap(), inspected);
+		}
+		assert!(commands.run(&mut (), "--unknown --help").is_err());
+		assert!(commands.run(&mut (), "--help unknown").is_err());
+
+		#[cfg(feature = "async-suggestions")]
+		fn ready<F: std::future::Future>(future: F) -> F::Output {
+			let mut future = std::pin::pin!(future);
+			let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+			match future.as_mut().poll(&mut context) {
+				std::task::Poll::Ready(value) => value,
+				std::task::Poll::Pending => panic!("unexpected pending suggestion"),
+			}
+		}
+		let names = commands.suggest(&(), "--");
+		#[cfg(feature = "async-suggestions")]
+		let names = ready(names);
+		assert!(names.unwrap().iter().any(|name| name == "--name"));
+		let values = commands.suggest(&(), "--name=a");
+		#[cfg(feature = "async-suggestions")]
+		let values = ready(values);
+		assert_eq!(values.unwrap(), ["--name=alice"]);
+
+		let children = command! {
+			executes |_: &mut ()| -> Result<(), Infallible> { panic!("completion must not execute") }
+			literal "child" executes |_: &mut ()| Ok::<(), Infallible>(())
+		};
+		let suggestions = children.suggest(&(), "ch");
+		#[cfg(feature = "async-suggestions")]
+		let suggestions = ready(suggestions);
+		assert_eq!(suggestions.unwrap(), ["child"]);
+	}
+
+	#[test]
+	fn root_executor_types_support_const_construction() {
+		fn noop(_: &mut ()) -> Result<(), Infallible> { Ok(()) }
+		type ExecFn = fn(&mut ()) -> Result<(), Infallible>;
+		const LEAF: crate::Root<crate::Exec<ExecFn>> = command! { executes noop as ExecFn };
+		const BRANCH: crate::Root<crate::WithExec<crate::Literal<"child", crate::Exec<ExecFn>>, ExecFn>> = command! {
+			literal "child" executes noop as ExecFn
+			executes noop as ExecFn
+		};
+		const FLAGGED: crate::Root<crate::Exec<crate::AppOnly<ExecFn>>, (crate::SwitchFlag<"verbose", b'v'>,)> = command! {
+			flags { switch "verbose" | 'v'; }
+			executes noop as ExecFn
+		};
+		LEAF.execute_no_context("").unwrap();
+		BRANCH.execute_no_context("").unwrap();
+		BRANCH.execute_no_context("child").unwrap();
+		FLAGGED.execute_no_context("-v").unwrap();
+	}
+
+	#[test]
+	fn root_executor_errors_and_missing_executors_propagate() {
+		let commands = command! { executes |_: &mut ()| Err::<(), _>(crate::CommandError::Execution("failed".into())) };
+		assert!(matches!(commands.run(&mut (), ""), Err(crate::CommandError::Execution(message)) if message == "failed"));
+		let empty = command! {};
+		assert!(matches!(empty.run(&mut (), ""), Err(crate::CommandError::IncompleteCommand)));
+		let flagged = command! { flags { switch "verbose"; } };
+		assert!(matches!(flagged.run(&mut (), "--verbose"), Err(crate::CommandError::IncompleteCommand)));
+		let children = command! { literal "child" executes |_: &mut ()| Ok::<(), Infallible>(()) };
+		assert!(matches!(children.run(&mut (), ""), Err(crate::CommandError::IncompleteCommand)));
+	}
 
 	#[test]
 	fn flags_are_global_and_available_by_name() {

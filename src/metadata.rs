@@ -8,6 +8,11 @@ pub trait WithMetadata {
 }
 
 pub trait NodeMetadata {
+	/// Whether this position can invoke an executor without consuming input.
+	///
+	/// Used by help formatting; dispatch remains implemented by the node types.
+	const EXECUTABLE_WITHOUT_INPUT: bool = false;
+
 	type Inspect: InspectCapability;
 	type Kind: NodeKind;
 }
