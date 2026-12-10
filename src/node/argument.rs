@@ -42,8 +42,7 @@ where
 	where
 		Buf: Write,
 	{
-		let name = std::any::type_name::<Parser::Output>();
-		let value_type = if let Some((_, tail)) = name.rsplit_once("::") { tail } else { name };
+		let value_type = crate::inspect::argument_type_name::<Parser::Output>();
 
 		write!(buf, "<{NAME}: {value_type}>: {}", if DESCRIPTION.is_empty() { "No description provided." } else { DESCRIPTION })
 	}
@@ -62,9 +61,7 @@ const impl<const NAME: &'static str, Parser, Children, const DESCRIPTION: &'stat
 
 const impl<const NAME: &'static str, Parser, Children, const DESCRIPTION: &'static str, Suggester> Argument<NAME, Parser, Children, DESCRIPTION, Suggester> {
 	#[inline(always)]
-	pub fn with_suggestions(parser: Parser, children: Children, suggester: Suggester) -> Self {
-		Self { parser, children, suggester }
-	}
+	pub fn with_suggestions(parser: Parser, children: Children, suggester: Suggester) -> Self { Self { parser, children, suggester } }
 }
 
 const impl<const NAME: &'static str, Parser, Children, const DESCRIPTION: &'static str, Suggester> Default for Argument<NAME, Parser, Children, DESCRIPTION, Suggester>
@@ -74,9 +71,7 @@ where
 	Suggester: [const] Default,
 {
 	#[inline(always)]
-	fn default() -> Self {
-		Self::with_suggestions(Parser::default(), Children::default(), Suggester::default())
-	}
+	fn default() -> Self { Self::with_suggestions(Parser::default(), Children::default(), Suggester::default()) }
 }
 
 /// A node kind for an argument node.
@@ -98,9 +93,7 @@ where
 	Children: InspectableNode<Source>,
 {
 	#[inline(always)]
-	fn inspect_missing(child: &Children, inspector: &mut NodeInspector, input: &mut Input<Source>) -> Result<(), InspectionError> {
-		inspector.at_child(|inspector| child.inspect(inspector, input))
-	}
+	fn inspect_missing(child: &Children, inspector: &mut NodeInspector, input: &mut Input<Source>) -> Result<(), InspectionError> { inspector.at_child(|inspector| child.inspect(inspector, input)) }
 }
 
 impl<Ctx, Stack, Source, const NAME: &'static str, Parser, Children, const DESCRIPTION: &'static str, Suggester> ExecutableNode<Ctx, Stack, Source>

@@ -8,6 +8,16 @@ use crate::{
 #[derive(Debug, thiserror::Error)]
 pub enum CommandError {
 	// Internal errors
+	#[error("Unknown flag '{0}'")]
+	UnknownFlag(String),
+	#[error("Flag '{0}' was supplied more than once")]
+	DuplicateFlag(String),
+	#[error("Flag '{0}' requires a value")]
+	MissingFlagValue(String),
+	#[error("Switch '{0}' does not accept a value")]
+	UnexpectedFlagValue(String),
+	#[error("Invalid value '{value}' for flag '{name}': {reason}")]
+	InvalidFlagValue { name: &'static str, value: String, reason: String },
 	#[error("Unknown command '{0}'")]
 	UnknownCommand(String),
 	#[error("Invalid argument value '{value}' for arg '{name}': {reason}")]
@@ -29,23 +39,17 @@ pub enum CommandError {
 
 impl From<InputError> for CommandError {
 	#[inline(always)]
-	fn from(error: InputError) -> Self {
-		CommandError::InputError(error)
-	}
+	fn from(error: InputError) -> Self { CommandError::InputError(error) }
 }
 
 impl From<Box<dyn std::error::Error + Send + Sync>> for CommandError {
 	#[inline(always)]
-	fn from(error: Box<dyn std::error::Error + Send + Sync>) -> Self {
-		CommandError::External(error)
-	}
+	fn from(error: Box<dyn std::error::Error + Send + Sync>) -> Self { CommandError::External(error) }
 }
 
 impl From<!> for CommandError {
 	#[inline(always)]
-	fn from(never: !) -> Self {
-		match never {}
-	}
+	fn from(never: !) -> Self { match never {} }
 }
 
 /// An alternative to `anyhow`'s `bail!` macro for use within command executors that uses the `CommandError` type for easier handling.
@@ -166,14 +170,11 @@ where
 	E: std::error::Error + Send + Sync + 'static,
 {
 	#[inline(always)]
-	default fn into_fatal<Stack>(self) -> DispatchError<Stack> {
-		DispatchError::Fatal(CommandError::External(Box::new(self)))
-	}
+	default fn into_fatal<Stack>(self) -> DispatchError<Stack> { DispatchError::Fatal(CommandError::External(Box::new(self))) }
 }
 
+/// Specialization for `CommandError` to avoid double-wrapping.
 impl IntoDispatchError for CommandError {
 	#[inline(always)]
-	fn into_fatal<Stack>(self) -> DispatchError<Stack> {
-		DispatchError::Fatal(self)
-	}
+	fn into_fatal<Stack>(self) -> DispatchError<Stack> { DispatchError::Fatal(self) }
 }

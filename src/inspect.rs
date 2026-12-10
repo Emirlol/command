@@ -1,7 +1,7 @@
-#[cfg(feature = "ansi")]
 use std::fmt::Write as _;
 
 use crate::{
+	FlagParser,
 	Input,
 	InputError,
 	InputSource,
@@ -18,7 +18,7 @@ enum HelpStyle {
 }
 
 #[inline(always)]
-fn push_styled(output: &mut String, text: &str, style: HelpStyle) {
+fn push_styled(output: &mut String, text: impl std::fmt::Display, style: HelpStyle) {
 	#[cfg(feature = "ansi")]
 	{
 		let code = match style {
@@ -32,17 +32,54 @@ fn push_styled(output: &mut String, text: &str, style: HelpStyle) {
 	#[cfg(not(feature = "ansi"))]
 	{
 		let _ = style;
-		output.push_str(text);
+		let _ = write!(output, "{text}");
 	}
+}
+
+/// Appends a flags section using the same styles as inspected command nodes.
+pub(crate) fn write_flags_help<F: FlagParser>(output: &mut String, flags: &F) {
+	push_styled(output, "Flags:", HelpStyle::Heading);
+	output.push('\n');
+	flags.write_help(output);
+	output.push('\n');
+}
+
+pub(crate) fn write_flag_help<const NAME: &'static str, const SHORT: u8>(output: &mut String, value_type: Option<&str>, description: &str) {
+	output.push_str("  ");
+	push_styled(output, format_args!("--{NAME}"), HelpStyle::Literal);
+	if SHORT != 0 {
+		output.push_str(", ");
+		push_styled(output, format_args!("-{}", char::from(SHORT)), HelpStyle::Literal);
+	}
+	if let Some(value_type) = value_type {
+		output.push(' ');
+		push_typed_placeholder(output, "<value: ", value_type);
+	}
+	if !description.is_empty() {
+		output.push_str(": ");
+		output.push_str(description);
+	}
+	output.push('\n');
+}
+
+#[inline(always)]
+pub(crate) fn argument_type_name<T>() -> &'static str {
+	let name = std::any::type_name::<T>();
+	if let Some((_, tail)) = name.rsplit_once("::") { tail } else { name }
+}
+
+#[inline(always)]
+fn push_typed_placeholder(output: &mut String, prefix: &str, value_type: &str) {
+	push_styled(output, prefix, HelpStyle::Placeholder);
+	push_styled(output, value_type, HelpStyle::ArgumentType);
+	push_styled(output, ">", HelpStyle::Placeholder);
 }
 
 #[inline(always)]
 fn push_argument_placeholder(output: &mut String, placeholder: &str) {
 	if let Some((name, value_type)) = placeholder.strip_prefix('<').and_then(|inner| inner.strip_suffix('>')).and_then(|inner| inner.split_once(": ")) {
 		let prefix_len = name.len() + 3;
-		push_styled(output, &placeholder[..prefix_len], HelpStyle::Placeholder);
-		push_styled(output, value_type, HelpStyle::ArgumentType);
-		push_styled(output, ">", HelpStyle::Placeholder);
+		push_typed_placeholder(output, &placeholder[..prefix_len], value_type);
 	} else {
 		push_styled(output, placeholder, HelpStyle::Placeholder);
 	}
@@ -68,7 +105,6 @@ fn push_styled_usage(output: &mut String, usage: &str) {
 ///
 /// The `path` is the command path selected after the `help` command. With the
 /// `ansi` feature enabled, the returned string contains ANSI escape codes.
-#[inline(always)]
 pub(crate) fn format_help_output(tree_output: &str, path: &[&str]) -> String {
 	let mut output = String::with_capacity(tree_output.len() + 64);
 	push_styled(&mut output, "Usage:", HelpStyle::Heading);
@@ -235,9 +271,7 @@ impl NodeInspector {
 	}
 
 	#[inline(always)]
-	pub(crate) fn append(&mut self, other: Self) {
-		self.output.push_str(&other.output);
-	}
+	pub(crate) fn append(&mut self, other: Self) { self.output.push_str(&other.output); }
 }
 
 /// Nodes that can be inspected. This is used to generate the /help command.
@@ -258,13 +292,13 @@ pub enum InspectionError {
 	IncompleteCommand,
 	#[error(transparent)]
 	Input(#[from] InputError),
+	#[error(transparent)]
+	Flag(#[from] crate::CommandError),
 }
 
 impl From<!> for InspectionError {
 	#[inline(always)]
-	fn from(never: !) -> Self {
-		match never {}
-	}
+	fn from(never: !) -> Self { match never {} }
 }
 
 impl InspectionError {
@@ -280,6 +314,7 @@ impl InspectionError {
 				.unwrap_or(crate::CommandError::IncompleteCommand),
 			InspectionError::IncompleteCommand => crate::CommandError::IncompleteCommand,
 			InspectionError::Input(error) => crate::CommandError::InputError(error),
+			InspectionError::Flag(error) => error,
 		}
 	}
 }
@@ -380,9 +415,7 @@ where
 	Parent: NodeMetadata,
 {
 	#[inline(always)]
-	fn inspect_child(_child: &Child, _inspector: &mut NodeInspector, _input: &mut Input<Source>) -> Result<(), InspectionError> {
-		Ok(())
-	}
+	fn inspect_child(_child: &Child, _inspector: &mut NodeInspector, _input: &mut Input<Source>) -> Result<(), InspectionError> { Ok(()) }
 }
 
 macro_rules! impl_inspect_child {

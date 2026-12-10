@@ -75,3 +75,7 @@ harness = false
 [[example]]
 name = "context"
 path = "examples/advanced.rs"
+
+[[example]]
+name = "flags"
+path = "examples/flags.rs"

@@ -23,44 +23,36 @@ where
 	pub offset: usize,
 }
 
+impl<Source: InputSource> Input<Source> {
+	pub fn into_source(self) -> Source { self.source }
+}
+
 const impl<Source> Input<Source>
 where
 	Source: [const] InputSource,
 {
 	#[inline(always)]
-	pub fn new(source: Source) -> Self {
-		Self { source, offset: 0 }
-	}
+	pub fn new(source: Source) -> Self { Self { source, offset: 0 } }
 
 	/// Returns a checkpoint of the current input offset, which can be used to restore the offset later.
 	#[inline(always)]
-	pub fn checkpoint(&self) -> Checkpoint {
-		Checkpoint { offset: self.offset }
-	}
+	pub fn checkpoint(&self) -> Checkpoint { Checkpoint { offset: self.offset } }
 
 	/// Restores the input offset to a previously saved checkpoint.
 	#[inline(always)]
-	pub fn restore(&mut self, checkpoint: Checkpoint) {
-		self.offset = checkpoint.offset;
-	}
+	pub fn restore(&mut self, checkpoint: Checkpoint) { self.offset = checkpoint.offset; }
 
 	/// Returns whether there are remaining tokens in the input source from the current offset.
 	#[inline(always)]
-	pub fn has_remaining(&self) -> bool {
-		self.source.has_remaining(self.offset)
-	}
+	pub fn has_remaining(&self) -> bool { self.source.has_remaining(self.offset) }
 
 	/// Returns whether the input source has no tokens. This is different from `has_remaining`, as it checks the entire input source, not just the range `[current_offset..]`.
 	#[inline(always)]
-	pub fn is_empty(&self) -> bool {
-		self.source.is_empty()
-	}
+	pub fn is_empty(&self) -> bool { self.source.is_empty() }
 
 	/// Returns the token at the given offset, or `None` if the offset is out of bounds.
 	#[inline(always)]
-	pub fn get(&self, offset: usize) -> Option<&str> {
-		self.source.get(offset)
-	}
+	pub fn get(&self, offset: usize) -> Option<&str> { self.source.get(offset) }
 
 	/// Returns the next token in the input source, or `None` if there are no more tokens.
 	#[inline(always)]
@@ -73,9 +65,7 @@ where
 
 	/// Returns the remaining tokens from the current offset, or `None` if there are no more tokens.
 	#[inline(always)]
-	pub fn remaining_tokens(&self) -> Option<impl IntoIterator<Item = &str>> {
-		self.remaining_tokens_at(self.offset)
-	}
+	pub fn remaining_tokens(&self) -> Option<impl IntoIterator<Item = &str>> { self.remaining_tokens_at(self.offset) }
 
 	/// Returns the remaining tokens from the given offset, or `None` if there are no more tokens.
 	#[inline(always)]
@@ -86,15 +76,11 @@ where
 
 	/// Returns the number of tokens in the input source.
 	#[inline(always)]
-	pub fn len(&self) -> usize {
-		self.source.len()
-	}
+	pub fn len(&self) -> usize { self.source.len() }
 
 	/// Advances the current offset by the given count.
 	#[inline(always)]
-	pub fn advance(&mut self, count: usize) {
-		self.offset += count;
-	}
+	pub fn advance(&mut self, count: usize) { self.offset += count; }
 
 	/// Advances the offset and returns the next token, or `None` if there are no more tokens.
 	#[inline(always)]
@@ -139,15 +125,11 @@ pub const trait InputSource {
 
 	/// Whether the input source has no tokens.
 	#[inline(always)]
-	fn is_empty(&self) -> bool {
-		self.len() == 0
-	}
+	fn is_empty(&self) -> bool { self.len() == 0 }
 
 	/// Returns the next token in the input source, or `None` if there are no more tokens.
 	#[inline(always)]
-	fn has_remaining(&self, offset: usize) -> bool {
-		offset < self.len()
-	}
+	fn has_remaining(&self, offset: usize) -> bool { offset < self.len() }
 }
 
 /// Represents an input source that can be converted into a slice of string slices (`&[&str]`).
@@ -160,23 +142,17 @@ pub const trait SliceInputSource: InputSource<Type = SliceLike> {
 
 const impl SliceInputSource for [&str] {
 	#[inline(always)]
-	fn as_slice(&self) -> &[&str] {
-		&self
-	}
+	fn as_slice(&self) -> &[&str] { &self }
 }
 
 const impl SliceInputSource for Vec<&str> {
 	#[inline(always)]
-	fn as_slice(&self) -> &[&str] {
-		self.as_slice()
-	}
+	fn as_slice(&self) -> &[&str] { self.as_slice() }
 }
 
 const impl<const N: usize> SliceInputSource for [&str; N] {
 	#[inline(always)]
-	fn as_slice(&self) -> &[&str] {
-		self.as_slice()
-	}
+	fn as_slice(&self) -> &[&str] { self.as_slice() }
 }
 
 // Reference impl
@@ -185,9 +161,7 @@ where
 	T: [const] SliceInputSource,
 {
 	#[inline(always)]
-	fn as_slice(&self) -> &[&str] {
-		(**self).as_slice()
-	}
+	fn as_slice(&self) -> &[&str] { (**self).as_slice() }
 }
 
 // region InputSource impls
@@ -200,19 +174,13 @@ where
 	type Type = SliceLike;
 
 	#[inline(always)]
-	fn get(&self, offset: usize) -> Option<&str> {
-		InputSource::get(self.as_slice(), offset)
-	}
+	fn get(&self, offset: usize) -> Option<&str> { InputSource::get(self.as_slice(), offset) }
 
 	#[inline(always)]
-	fn len(&self) -> usize {
-		N
-	}
+	fn len(&self) -> usize { N }
 
 	#[inline(always)]
-	fn remaining_tokens(&self, offset: usize) -> Option<impl IntoIterator<Item = &str>> {
-		InputSource::remaining_tokens(self.as_slice(), offset)
-	}
+	fn remaining_tokens(&self, offset: usize) -> Option<impl IntoIterator<Item = &str>> { InputSource::remaining_tokens(self.as_slice(), offset) }
 }
 
 const impl<T> InputSource for [T]
@@ -224,14 +192,10 @@ where
 	type Type = SliceLike;
 
 	#[inline(always)]
-	fn get(&self, offset: usize) -> Option<&str> {
-		<[T]>::get(self, offset).map(AsRef::as_ref)
-	}
+	fn get(&self, offset: usize) -> Option<&str> { <[T]>::get(self, offset).map(AsRef::as_ref) }
 
 	#[inline(always)]
-	fn len(&self) -> usize {
-		<[T]>::len(self)
-	}
+	fn len(&self) -> usize { <[T]>::len(self) }
 
 	#[inline(always)]
 	fn remaining_tokens(&self, offset: usize) -> Option<impl IntoIterator<Item = &str>> {
@@ -255,19 +219,13 @@ where
 	type Type = SliceLike;
 
 	#[inline(always)]
-	fn get(&self, offset: usize) -> Option<&str> {
-		InputSource::get(self.as_slice(), offset)
-	}
+	fn get(&self, offset: usize) -> Option<&str> { InputSource::get(self.as_slice(), offset) }
 
 	#[inline(always)]
-	fn len(&self) -> usize {
-		Vec::len(self)
-	}
+	fn len(&self) -> usize { Vec::len(self) }
 
 	#[inline(always)]
-	fn remaining_tokens(&self, offset: usize) -> Option<impl IntoIterator<Item = &str>> {
-		InputSource::remaining_tokens(self.as_slice(), offset)
-	}
+	fn remaining_tokens(&self, offset: usize) -> Option<impl IntoIterator<Item = &str>> { InputSource::remaining_tokens(self.as_slice(), offset) }
 }
 
 // Reference impl
@@ -278,19 +236,13 @@ where
 	type Type = T::Type;
 
 	#[inline(always)]
-	fn get(&self, offset: usize) -> Option<&str> {
-		(**self).get(offset)
-	}
+	fn get(&self, offset: usize) -> Option<&str> { (**self).get(offset) }
 
 	#[inline(always)]
-	fn len(&self) -> usize {
-		(**self).len()
-	}
+	fn len(&self) -> usize { (**self).len() }
 
 	#[inline(always)]
-	fn remaining_tokens(&self, offset: usize) -> Option<impl IntoIterator<Item = &str>> {
-		(**self).remaining_tokens(offset)
-	}
+	fn remaining_tokens(&self, offset: usize) -> Option<impl IntoIterator<Item = &str>> { (**self).remaining_tokens(offset) }
 }
 // endregion
 
@@ -322,45 +274,37 @@ pub const trait IntoInputSource {
 
 // Command-line argument impls
 impl IntoInputSource for Args {
-	type Source = Vec<String>;
 	type Error = !;
+	type Source = Vec<String>;
 
 	#[inline(always)]
-	fn into_input_source(self) -> Result<Vec<String>, Self::Error> {
-		Ok(self.skip(1).collect())
-	}
+	fn into_input_source(self) -> Result<Vec<String>, Self::Error> { Ok(self.skip(1).collect()) }
 }
 
 impl IntoInputSource for ArgsOs {
-	type Source = Vec<String>;
 	type Error = InputError;
+	type Source = Vec<String>;
 
 	#[inline(always)]
-	fn into_input_source(self) -> Result<Self::Source, Self::Error> {
-		self.skip(1).map(|s| s.into_string().map_err(InputError::InvalidUtf8)).collect()
-	}
+	fn into_input_source(self) -> Result<Self::Source, Self::Error> { self.skip(1).map(|s| s.into_string().map_err(InputError::InvalidUtf8)).collect() }
 }
 
 #[cfg(feature = "argv")]
 impl IntoInputSource for argv::Iter {
-	type Source = Vec<&'static str>;
 	type Error = InputError;
+	type Source = Vec<&'static str>;
 
 	#[inline(always)]
-	fn into_input_source(self) -> Result<Self::Source, Self::Error> {
-		self.skip(1).map(|s| s.to_str().ok_or_else(|| InputError::InvalidUtf8(s.to_owned()))).collect()
-	}
+	fn into_input_source(self) -> Result<Self::Source, Self::Error> { self.skip(1).map(|s| s.to_str().ok_or_else(|| InputError::InvalidUtf8(s.to_owned()))).collect() }
 }
 
 // Whitespace-splitting impls
 impl IntoInputSource for String {
-	type Source = Vec<String>;
 	type Error = !;
+	type Source = Vec<String>;
 
 	#[inline(always)]
-	fn into_input_source(self) -> Result<Vec<String>, Self::Error> {
-		Ok(self.split_ascii_whitespace().map(|s| s.to_string()).collect())
-	}
+	fn into_input_source(self) -> Result<Vec<String>, Self::Error> { Ok(self.split_ascii_whitespace().map(|s| s.to_string()).collect()) }
 
 	#[inline(always)]
 	fn into_suggestion_source(self) -> Result<Self::Source, Self::Error> {
@@ -374,33 +318,25 @@ impl IntoInputSource for String {
 }
 
 impl<'a> IntoInputSource for &'a String {
-	type Source = Vec<&'a str>;
 	type Error = !;
+	type Source = Vec<&'a str>;
 
 	#[inline(always)]
-	fn into_input_source(self) -> Result<Self::Source, Self::Error> {
-		Ok(self.split_ascii_whitespace().collect())
-	}
+	fn into_input_source(self) -> Result<Self::Source, Self::Error> { Ok(self.split_ascii_whitespace().collect()) }
 
 	#[inline(always)]
-	fn into_suggestion_source(self) -> Result<Self::Source, Self::Error> {
-		Ok(suggestion_tokens(self))
-	}
+	fn into_suggestion_source(self) -> Result<Self::Source, Self::Error> { Ok(suggestion_tokens(self)) }
 }
 
 impl<'a> IntoInputSource for &'a str {
-	type Source = Vec<&'a str>;
 	type Error = !;
+	type Source = Vec<&'a str>;
 
 	#[inline(always)]
-	fn into_input_source(self) -> Result<Self::Source, Self::Error> {
-		Ok(self.split_ascii_whitespace().collect())
-	}
+	fn into_input_source(self) -> Result<Self::Source, Self::Error> { Ok(self.split_ascii_whitespace().collect()) }
 
 	#[inline(always)]
-	fn into_suggestion_source(self) -> Result<Self::Source, Self::Error> {
-		Ok(suggestion_tokens(self))
-	}
+	fn into_suggestion_source(self) -> Result<Self::Source, Self::Error> { Ok(suggestion_tokens(self)) }
 }
 
 #[inline(always)]
@@ -417,13 +353,11 @@ impl<T> IntoInputSource for T
 where
 	T: InputSource,
 {
-	type Source = T;
 	type Error = !;
+	type Source = T;
 
 	#[inline(always)]
-	fn into_input_source(self) -> Result<Self::Source, Self::Error> {
-		Ok(self)
-	}
+	fn into_input_source(self) -> Result<Self::Source, Self::Error> { Ok(self) }
 }
 
 // endregion

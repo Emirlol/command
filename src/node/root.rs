@@ -1,9 +1,14 @@
 use std::borrow::Cow;
 
 use crate::{
+	CommandContext,
 	CommandError,
 	DispatchError,
 	ExecutableNode,
+	FlagCompletion,
+	FlagCompletionResult,
+	FlagParser,
+	FlagToken,
 	Input,
 	InputSource,
 	InspectableNode,
@@ -12,18 +17,26 @@ use crate::{
 	NodeInspector,
 	SuggestDispatch,
 	SuggestibleNode,
+	flags::{
+		HELP_FLAG,
+		strip_flags,
+	},
 };
 
 /// The root of a command tree.
-pub struct Root<Children> {
+pub struct Root<Children, Specs = ()> {
 	children: Children,
+	specs: Specs,
 }
 
-const impl<Children> Root<Children> {
+const impl<Children> Root<Children, ()> {
 	#[inline(always)]
-	pub fn new(children: Children) -> Self {
-		Self { children }
-	}
+	pub fn new(children: Children) -> Self { Self { children, specs: () } }
+}
+
+const impl<Children, Specs> Root<Children, Specs> {
+	#[inline(always)]
+	pub fn with_flags(children: Children, specs: Specs) -> Self { Self { children, specs } }
 }
 
 const impl<Children> Default for Root<Children>
@@ -31,12 +44,10 @@ where
 	Children: [const] Default,
 {
 	#[inline(always)]
-	fn default() -> Self {
-		Self::new(Children::default())
-	}
+	fn default() -> Self { Self::new(Children::default()) }
 }
 
-impl<Children> Root<Children> {
+impl<Children> Root<Children, ()> {
 	/// Executes input, returning formatted help text when the input is the built-in `help` command.
 	///
 	/// Normal command executors still control their own side effects and return `Ok(None)` here.
@@ -150,6 +161,260 @@ impl<Children> Root<Children> {
 	}
 }
 
+impl<Children, Specs: FlagParser> Root<Children, Specs> {
+	/// Parse global flags, then dispatch with a context borrowing their values.
+	#[inline(always)]
+	pub fn execute<Ctx, I>(&self, ctx: &mut Ctx, input: I) -> Result<(), CommandError>
+	where
+		I: IntoInputSource,
+		CommandError: From<I::Error>,
+		for<'c, 's> Children: ExecutableNode<CommandContext<'c, Ctx, Specs::Values>, (), Vec<&'s str>>,
+	{
+		let source = input.into_input_source()?;
+		let mut state = self.specs.initial_state();
+		let remaining = strip_flags(&self.specs, &source, &mut state)?;
+		self.execute_parsed(ctx, remaining, state)
+	}
+
+	#[inline(always)]
+	fn execute_parsed<'s, Ctx>(&self, ctx: &mut Ctx, remaining: Vec<&'s str>, state: Specs::State) -> Result<(), CommandError>
+	where
+		for<'c> Children: ExecutableNode<CommandContext<'c, Ctx, Specs::Values>, (), Vec<&'s str>>,
+	{
+		let values = self.specs.finish(state);
+		let mut context = CommandContext::new(ctx, &values);
+		let mut input = Input::new(remaining);
+		self.children.execute(&mut context, &mut input, ()).map_err(|error| match error {
+			DispatchError::Recoverable(error, _) => error.into_command_error(&input),
+			DispatchError::Fatal(error) => error,
+		})
+	}
+
+	#[inline(always)]
+	pub fn execute_no_context<I>(&self, input: I) -> Result<(), CommandError>
+	where
+		I: IntoInputSource,
+		CommandError: From<I::Error>,
+		for<'c, 's> Children: ExecutableNode<CommandContext<'c, (), Specs::Values>, (), Vec<&'s str>>,
+	{
+		self.execute(&mut (), input)
+	}
+
+	/// Recognizes `help` and the global `--help` switch without running defaults or executors.
+	#[inline(always)]
+	pub fn run<Ctx, I>(&self, ctx: &mut Ctx, input: I) -> Result<Option<String>, CommandError>
+	where
+		I: IntoInputSource,
+		CommandError: From<I::Error>,
+		for<'c, 's> Children: ExecutableNode<CommandContext<'c, Ctx, Specs::Values>, (), Vec<&'s str>>,
+		for<'s> Children: InspectableNode<Vec<&'s str>>,
+	{
+		let source = input.into_input_source()?;
+		let specs = (&self.specs, &HELP_FLAG);
+		let mut state = specs.initial_state();
+		let remaining = strip_flags(&specs, &source, &mut state)?;
+		let mut input = Input::new(remaining);
+		let help_command = input.peek() == Some("help");
+		if help_command || state.1 {
+			if help_command {
+				input.advance(1);
+			}
+			let output = self.inspect_parsed(&mut input).map_err(|error| error.into_command_error(&input))?;
+			Ok(Some(output))
+		} else if input.is_empty() {
+			Err(CommandError::IncompleteCommand)
+		} else {
+			self.execute_parsed(ctx, input.into_source(), state.0).map(|()| None)
+		}
+	}
+
+	#[inline(always)]
+	pub fn inspect<I>(&self, input: I) -> Result<String, InspectionError>
+	where
+		I: IntoInputSource,
+		InspectionError: From<I::Error>,
+		for<'s> Children: InspectableNode<Vec<&'s str>>,
+	{
+		let source = input.into_input_source()?;
+		let specs = (&self.specs, &HELP_FLAG);
+		let mut state = specs.initial_state();
+		let remaining = strip_flags(&specs, &source, &mut state).map_err(InspectionError::Flag)?;
+		self.inspect_parsed(&mut Input::new(remaining))
+	}
+
+	#[inline(always)]
+	fn inspect_parsed<'s>(&self, input: &mut Input<Vec<&'s str>>) -> Result<String, InspectionError>
+	where
+		Children: InspectableNode<Vec<&'s str>>,
+	{
+		let path_start = input.offset;
+		let mut inspector = NodeInspector::new();
+		self.children.inspect(&mut inspector, input)?;
+
+		let path = input.remaining_tokens_at(path_start).map(|tokens| tokens.into_iter().collect::<Vec<_>>()).unwrap_or_default();
+		let mut output = crate::inspect::format_help_output(&inspector.output, &path);
+
+		crate::inspect::write_flags_help(&mut output, &(&self.specs, &HELP_FLAG));
+		Ok(output)
+	}
+
+	#[cfg(not(feature = "async-suggestions"))]
+	/// Complete flags and command tokens, returning the first malformed flag error.
+	pub fn suggest<'c, Ctx, I>(&'c self, context: &'c Ctx, input: I) -> Result<Vec<Cow<'c, str>>, CommandError>
+	where
+		I: IntoInputSource,
+		CommandError: From<I::Error>,
+		Specs: FlagCompletion<Ctx>,
+		Children: SuggestibleNode<Ctx>,
+	{
+		let source = input.into_suggestion_source()?;
+		let end = source.len().saturating_sub(1);
+		let prefix = source.get(end).unwrap_or("");
+		let mut completed = Vec::new();
+		let mut state = self.specs.initial_state();
+		let mut help_seen = false;
+		let mut index = 0;
+		while index < end {
+			let token = source.get(index).expect("token within source length");
+			if token == "--" {
+				index += 1;
+				while index < end {
+					completed.push(source.get(index).expect("token within source length"));
+					index += 1;
+				}
+				let mut output = Vec::new();
+				self.children.suggest(context, &completed, prefix, &mut output);
+				return Ok(output);
+			}
+			if let Some(flag) = FlagToken::new(token) {
+				let value_prefix = (flag.inline.is_none() && index + 1 == end).then_some(prefix);
+				match self.complete_occurrence(context, flag, source.get(index + 1), value_prefix, &mut state, &mut help_seen)? {
+					FlagCompletionResult::Consumed(count) => index += count,
+					FlagCompletionResult::Candidates(values) => return Ok(values),
+					FlagCompletionResult::Unmatched => return Err(CommandError::UnknownFlag(token.to_owned())),
+				}
+			} else {
+				completed.push(token);
+				index += 1;
+			}
+		}
+		if let Some(flag) = FlagToken::new(prefix).filter(|flag| flag.inline.is_some()) {
+			return match self.complete_occurrence(context, flag, None, flag.inline, &mut state, &mut help_seen)? {
+				FlagCompletionResult::Candidates(values) => Ok(values),
+				_ => Err(CommandError::UnknownFlag(prefix.to_owned())),
+			};
+		}
+		let mut output = Vec::new();
+		if prefix.is_empty() || prefix.starts_with('-') {
+			self.specs.suggest_names(&state, prefix, &mut output);
+			<crate::SwitchFlag<"help", b'\0'> as FlagCompletion<Ctx>>::suggest_names(&HELP_FLAG, &help_seen, prefix, &mut output);
+		}
+		if !prefix.starts_with('-') {
+			self.children.suggest(context, &completed, prefix, &mut output);
+		}
+		Ok(output)
+	}
+
+	#[cfg(not(feature = "async-suggestions"))]
+	#[inline(always)]
+	fn complete_occurrence<'c, Ctx>(
+		&'c self,
+		context: &'c Ctx,
+		flag: FlagToken<'_>,
+		next: Option<&str>,
+		value_prefix: Option<&str>,
+		state: &mut Specs::State,
+		help_seen: &mut bool,
+	) -> Result<FlagCompletionResult<'c>, CommandError>
+	where
+		Specs: FlagCompletion<Ctx>,
+	{
+		match self.specs.try_complete(context, flag, next, value_prefix, state)? {
+			FlagCompletionResult::Unmatched => HELP_FLAG.try_complete(context, flag, next, value_prefix, help_seen),
+			result => Ok(result),
+		}
+	}
+
+	#[cfg(feature = "async-suggestions")]
+	/// Complete flags and command tokens, returning the first malformed flag error.
+	pub async fn suggest<'c, Ctx, I>(&'c self, context: &'c Ctx, input: I) -> Result<Vec<Cow<'c, str>>, CommandError>
+	where
+		I: IntoInputSource,
+		CommandError: From<I::Error>,
+		Specs: FlagCompletion<Ctx>,
+		Children: SuggestibleNode<Ctx>,
+		Ctx: Sync,
+	{
+		let source = input.into_suggestion_source()?;
+		let end = source.len().saturating_sub(1);
+		let prefix = source.get(end).unwrap_or("");
+		let mut completed = Vec::new();
+		let mut state = self.specs.initial_state();
+		let mut help_seen = false;
+		let mut index = 0;
+		while index < end {
+			let token = source.get(index).expect("token within source length");
+			if token == "--" {
+				index += 1;
+				while index < end {
+					completed.push(source.get(index).expect("token within source length"));
+					index += 1;
+				}
+				let mut output = Vec::new();
+				self.children.suggest(context, &completed, prefix, &mut output).await;
+				return Ok(output);
+			}
+			if let Some(flag) = FlagToken::new(token) {
+				let value_prefix = (flag.inline.is_none() && index + 1 == end).then_some(prefix);
+				match self.complete_occurrence(context, flag, source.get(index + 1), value_prefix, &mut state, &mut help_seen).await? {
+					FlagCompletionResult::Consumed(count) => index += count,
+					FlagCompletionResult::Candidates(values) => return Ok(values),
+					FlagCompletionResult::Unmatched => return Err(CommandError::UnknownFlag(token.to_owned())),
+				}
+			} else {
+				completed.push(token);
+				index += 1;
+			}
+		}
+		if let Some(flag) = FlagToken::new(prefix).filter(|flag| flag.inline.is_some()) {
+			return match self.complete_occurrence(context, flag, None, flag.inline, &mut state, &mut help_seen).await? {
+				FlagCompletionResult::Candidates(values) => Ok(values),
+				_ => Err(CommandError::UnknownFlag(prefix.to_owned())),
+			};
+		}
+		let mut output = Vec::new();
+		if prefix.is_empty() || prefix.starts_with('-') {
+			self.specs.suggest_names(&state, prefix, &mut output);
+			<crate::SwitchFlag<"help", b'\0'> as FlagCompletion<Ctx>>::suggest_names(&HELP_FLAG, &help_seen, prefix, &mut output);
+		}
+		if !prefix.starts_with('-') {
+			self.children.suggest(context, &completed, prefix, &mut output).await;
+		}
+		Ok(output)
+	}
+
+	#[cfg(feature = "async-suggestions")]
+	#[inline(always)]
+	async fn complete_occurrence<'c, Ctx>(
+		&'c self,
+		context: &'c Ctx,
+		flag: FlagToken<'_>,
+		next: Option<&str>,
+		value_prefix: Option<&str>,
+		state: &mut Specs::State,
+		help_seen: &mut bool,
+	) -> Result<FlagCompletionResult<'c>, CommandError>
+	where
+		Specs: FlagCompletion<Ctx>,
+		Ctx: Sync,
+	{
+		match self.specs.try_complete(context, flag, next, value_prefix, state).await? {
+			FlagCompletionResult::Unmatched => HELP_FLAG.try_complete(context, flag, next, value_prefix, help_seen).await,
+			result => Ok(result),
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use std::convert::Infallible;
@@ -160,6 +425,129 @@ mod tests {
 		BoolParser,
 		StringParser,
 	};
+
+	#[test]
+	fn flags_are_global_and_available_by_name() {
+		let commands = command! {
+			flags {
+				option "name" | 'n': StringParser { description "Name"; default "default"; }
+				switch "verbose" | 'v' description "Verbose";
+			}
+			literal "show" executes flags |ctx: &mut crate::CommandContext<'_, Vec<String>, _>| {
+				let name = ctx.flag::<"name", _>().clone();
+				let verbose = *ctx.flag::<"verbose", _>();
+				ctx.app_mut().push(format!("{name}:{verbose}"));
+				Ok::<(), Infallible>(())
+			}
+		};
+		let mut output = Vec::new();
+		commands.execute(&mut output, ["--verbose", "show", "-n=alice"]).unwrap();
+		commands.execute(&mut output, "show --verbose -n bob").unwrap();
+		commands.execute(&mut output, ["show"]).unwrap();
+		assert_eq!(output, ["alice:true", "bob:true", "default:false"]);
+	}
+
+	#[test]
+	fn flags_errors_help_and_plain_executors() {
+		let commands = command! {
+			flags {
+				option "count" | 'c': crate::I32Parser description "Count";
+				switch "quiet" | 'q';
+			}
+			literal "run" executes |output: &mut Vec<i32>| { output.push(7); Ok::<(), Infallible>(()) }
+		};
+		let mut output = Vec::new();
+		commands.execute(&mut output, ["-c", "3", "run"]).unwrap();
+		assert_eq!(output, [7]);
+		assert!(matches!(commands.execute(&mut output, ["run", "--count"]), Err(crate::CommandError::MissingFlagValue(_))));
+		assert!(matches!(commands.execute(&mut output, ["--count=bad", "run"]), Err(crate::CommandError::InvalidFlagValue { .. })));
+		assert!(matches!(commands.execute(&mut output, ["--quiet=true", "run"]), Err(crate::CommandError::UnexpectedFlagValue(_))));
+		assert!(matches!(commands.execute(&mut output, ["--quiet", "-q", "run"]), Err(crate::CommandError::DuplicateFlag(_))));
+		assert!(matches!(commands.execute(&mut output, ["--unknown", "run"]), Err(crate::CommandError::UnknownFlag(_))));
+		assert!(matches!(commands.inspect(["--unknown", "run"]), Err(crate::InspectionError::Flag(crate::CommandError::UnknownFlag(_)))));
+		let help = plain_output(commands.run(&mut output, ["--help", "run"]).unwrap().unwrap());
+		assert!(help.contains("Usage:\n  run"));
+		assert!(help.contains("--count, -c <value: i32>: Count"));
+		assert!(matches!(commands.execute(&mut output, ["--help", "run"]), Err(crate::CommandError::UnknownFlag(_))));
+	}
+
+	#[test]
+	fn optional_flag_and_terminator_reach_positional_argument() {
+		let commands = command! {
+			flags { option "count" | 'c': crate::I32Parser; }
+			literal "show" {
+				argument "token": StringParser executes flags |ctx: &mut crate::CommandContext<'_, Vec<String>, _>, token: String| {
+					let count: &Option<i32> = ctx.flag::<"count", _>();
+					let text = format!("{count:?}:{token}");
+					ctx.app_mut().push(text);
+					Ok::<(), Infallible>(())
+				}
+			}
+		};
+		let mut output = Vec::new();
+		commands.execute(&mut output, ["--count=-5", "show", "--", "-x"]).unwrap();
+		commands.execute(&mut output, ["show", "x"]).unwrap();
+		assert_eq!(output, ["Some(-5):-x", "None:x"]);
+	}
+
+	#[test]
+	fn flagged_tree_can_be_const() {
+		fn noop(_: &mut ()) -> Result<(), Infallible> { Ok(()) }
+		type ExecFn = fn(&mut ()) -> Result<(), Infallible>;
+		type Tree = crate::Root<crate::Literal<"run", crate::Exec<crate::AppOnly<ExecFn>>>, (crate::SwitchFlag<"verbose", b'v'>,)>;
+		const TREE: Tree = command! {
+			flags { switch "verbose" | 'v'; }
+			literal "run" executes noop as ExecFn
+		};
+		TREE.execute(&mut (), ["-v", "run"]).unwrap();
+	}
+
+	#[cfg(not(feature = "async-suggestions"))]
+	#[test]
+	fn flag_suggestions_include_names_and_values() {
+		let commands = command! {
+			flags {
+				option "format" | 'f': StringParser {
+					suggestions crate::ConstSuggester::<{ &["json", "yaml"] }>::default();
+				}
+				switch "verbose" | 'v';
+			}
+			literal "show" executes |_: &mut ()| Ok::<(), Infallible>(())
+		};
+		let names = commands.suggest(&(), "show --").unwrap();
+		assert!(names.contains(&std::borrow::Cow::Borrowed("--format")));
+		assert!(names.contains(&std::borrow::Cow::Borrowed("--verbose")));
+		let values = commands.suggest(&(), "show --format=j").unwrap();
+		assert_eq!(values, ["--format=json"]);
+		let separate = commands.suggest(&(), "show -f y").unwrap();
+		assert_eq!(separate, ["yaml"]);
+	}
+
+	#[cfg(feature = "async-suggestions")]
+	#[test]
+	fn async_flag_suggestions_include_values() {
+		use std::{
+			future::Future,
+			task::{
+				Context,
+				Poll,
+				Waker,
+			},
+		};
+		fn ready<F: Future>(future: F) -> F::Output {
+			let mut future = std::pin::pin!(future);
+			let mut context = Context::from_waker(Waker::noop());
+			match future.as_mut().poll(&mut context) {
+				Poll::Ready(value) => value,
+				Poll::Pending => panic!("unexpected pending suggestion"),
+			}
+		}
+		let commands = command! {
+			flags { option "format" | 'f': StringParser suggestions crate::ConstSuggester::<{ &["json", "yaml"] }>::default(); }
+			literal "show" executes |_: &mut ()| Ok::<(), Infallible>(())
+		};
+		assert_eq!(ready(commands.suggest(&(), "show --format=j")).unwrap(), ["--format=json"]);
+	}
 
 	fn plain_output(output: String) -> String {
 		#[cfg(feature = "ansi")]
@@ -299,6 +687,50 @@ mod tests {
 		}
 		#[cfg(not(feature = "ansi"))]
 		assert!(!output.contains('\x1b'));
+	}
+
+	#[test]
+	fn flag_help_uses_shared_styles_for_every_help_entry_point() {
+		let commands = command! {
+			flags {
+				option "count" | 'c': crate::U32Parser description "Number of results";
+				option "output": StringParser;
+				switch "verbose" | 'v' description "Show details";
+				switch "quiet";
+			}
+			literal "find" executes |_: &mut ()| Ok::<(), Infallible>(())
+		};
+		let plain = concat!(
+			"Flags:\n",
+			"  --count, -c <value: u32>: Number of results\n",
+			"  --output <value: String>\n",
+			"  --verbose, -v: Show details\n",
+			"  --quiet\n",
+			"  --help: Show help for the selected command\n\n",
+		);
+		#[cfg(feature = "ansi")]
+		let expected = concat!(
+			"\x1b[1;32mFlags:\x1b[0m\n",
+			"  \x1b[1;34m--count\x1b[0m, \x1b[1;34m-c\x1b[0m \x1b[36m<value: \x1b[0m\x1b[1;33mu32\x1b[0m\x1b[36m>\x1b[0m: Number of results\n",
+			"  \x1b[1;34m--output\x1b[0m \x1b[36m<value: \x1b[0m\x1b[1;33mString\x1b[0m\x1b[36m>\x1b[0m\n",
+			"  \x1b[1;34m--verbose\x1b[0m, \x1b[1;34m-v\x1b[0m: Show details\n",
+			"  \x1b[1;34m--quiet\x1b[0m\n",
+			"  \x1b[1;34m--help\x1b[0m: Show help for the selected command\n\n",
+		);
+		#[cfg(not(feature = "ansi"))]
+		let expected = plain;
+		for output in [
+			commands.inspect("").unwrap(),
+			commands.inspect("find").unwrap(),
+			commands.run(&mut (), "help find").unwrap().unwrap(),
+			commands.run(&mut (), "--help find").unwrap().unwrap(),
+			commands.run(&mut (), "find --help").unwrap().unwrap(),
+		] {
+			assert!(output.ends_with(expected), "{output:?}");
+			#[cfg(not(feature = "ansi"))]
+			assert!(!output.contains('\x1b'));
+			assert!(plain_output(output).ends_with(plain));
+		}
 	}
 
 	#[test]

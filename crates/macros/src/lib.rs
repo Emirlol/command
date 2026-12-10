@@ -7,7 +7,9 @@ use quote::{
 };
 use syn::{
 	Expr,
+	LitChar,
 	LitStr,
+	Token,
 	braced,
 	parse::{
 		Parse,
@@ -26,6 +28,10 @@ mod kw {
 	custom_keyword!(literal);
 	custom_keyword!(argument);
 	custom_keyword!(executes);
+	custom_keyword!(flags);
+	custom_keyword!(option);
+	custom_keyword!(switch);
+	custom_keyword!(default);
 	custom_keyword!(description);
 	custom_keyword!(suggestions);
 }
@@ -44,21 +50,73 @@ fn crate_path() -> TokenStream {
 
 #[proc_macro]
 pub fn command(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
-	let tree = parse_macro_input!(input as CommandTree);
-	let crate_path = crate_path();
-	quote! {
-		#crate_path::Root::new(#tree)
+	let mut tree = parse_macro_input!(input as CommandTree);
+	if let Err(error) = tree.validate_executors(!tree.flags.is_empty()) {
+		return error.to_compile_error().into();
 	}
-	.into_token_stream()
-	.into()
+	if !tree.flags.is_empty() {
+		let crate_path = crate_path();
+		let value_types = tree.flags.iter().map(|flag| {
+			let long = &flag.long;
+			let value = if flag.is_switch {
+				quote!(bool)
+			} else {
+				let parser = flag.parser_type.as_ref().unwrap();
+				let output = quote!(<#parser as #crate_path::ArgParser>::Output);
+				if flag.default.is_some() { output } else { quote!(Option<#output>) }
+			};
+			quote!(#crate_path::FlagValue<#long, #value>)
+		});
+		let values = quote!((#(#value_types,)*));
+		tree.mark_flagged(&values);
+	}
+	let crate_path = crate_path();
+	let result = if tree.flags.is_empty() {
+		quote!(#crate_path::Root::new(#tree))
+	} else {
+		let flags = tree.flags.iter().map(FlagNode::to_token_stream);
+		quote!(#crate_path::Root::with_flags(#tree, (#(#flags,)*)))
+	};
+	result.into_token_stream().into()
 }
 
 // region CommandTree
 struct CommandTree {
 	root_nodes: Vec<CommandNode>,
+	flags: Vec<FlagNode>,
 }
 
 impl CommandTree {
+	fn validate_executors(&self, flagged: bool) -> syn::Result<()> {
+		for node in &self.root_nodes {
+			match node {
+				CommandNode::Literal { children, executor, .. } | CommandNode::Argument { children, executor, .. } => {
+					if let Some(executor) = executor {
+						if executor.use_flags && !flagged {
+							return Err(syn::Error::new_spanned(&executor.expr, "`executes flags` requires a root `flags` block"));
+						}
+					}
+					children.validate_executors(flagged)?;
+				}
+			}
+		}
+		Ok(())
+	}
+
+	fn mark_flagged(&mut self, values: &TokenStream) {
+		for node in &mut self.root_nodes {
+			match node {
+				CommandNode::Literal { children, executor, .. } | CommandNode::Argument { children, executor, .. } => {
+					if let Some(executor) = executor {
+						executor.flagged = true;
+						executor.values_type = Some(values.clone());
+					}
+					children.mark_flagged(values);
+				}
+			}
+		}
+	}
+
 	fn validate_nodes(&self, input: &ParseStream) -> syn::Result<()> {
 		if self.root_nodes.iter().all(|node| matches!(node, CommandNode::Literal { .. })) {
 			let mut seen_names = std::collections::HashSet::new();
@@ -90,17 +148,48 @@ impl CommandTree {
 
 impl Parse for CommandTree {
 	fn parse(input: ParseStream) -> syn::Result<Self> {
-		let mut nodes = Vec::new();
+		let mut root_nodes = Vec::new();
+		let mut flags = None;
 
 		loop {
 			if input.peek(kw::literal) || input.peek(kw::argument) {
-				nodes.push(input.parse()?);
+				root_nodes.push(input.parse()?);
+			} else if input.peek(kw::flags) {
+				if flags.is_some() {
+					return Err(input.error("Multiple `flags` blocks are not allowed"));
+				}
+				_ = input.parse::<kw::flags>()?;
+				let content;
+				braced!(content in input);
+				let mut flag_nodes = Vec::new();
+				while !content.is_empty() {
+					flag_nodes.push(content.parse()?);
+				}
+				flags = Some(flag_nodes);
 			} else {
 				break;
 			}
 		}
 
-		let tree = CommandTree { root_nodes: nodes };
+		let tree = CommandTree {
+			root_nodes,
+			flags: flags.unwrap_or_default(),
+		};
+		if tree.flags.len() > 25 {
+			return Err(input.error("At most 25 flags are supported"));
+		}
+		let mut long = std::collections::HashSet::new();
+		let mut short = std::collections::HashSet::new();
+		for flag in &tree.flags {
+			if !long.insert(flag.long.value()) {
+				return Err(syn::Error::new_spanned(&flag.long, "Duplicate long flag name"));
+			}
+			if let Some(value) = &flag.short {
+				if !short.insert(value.value()) {
+					return Err(syn::Error::new_spanned(value, "Duplicate short flag name"));
+				}
+			}
+		}
 		tree.validate_nodes(&input)?;
 		Ok(tree)
 	}
@@ -108,7 +197,7 @@ impl Parse for CommandTree {
 
 impl ToTokens for CommandTree {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
-		let CommandTree { root_nodes } = self;
+		let CommandTree { root_nodes, .. } = self;
 		let len = root_nodes.len();
 		let crate_path = crate_path();
 		if len == 0 {
@@ -130,6 +219,152 @@ impl ToTokens for CommandTree {
 		}
 	}
 }
+// endregion
+
+// region Flags
+
+enum FlagDefault {
+	Rust,
+	Expression(Expr),
+}
+
+struct FlagNode {
+	is_switch: bool,
+	long: LitStr,
+	short: Option<LitChar>,
+	description: Option<Expr>,
+	suggestions: Option<Expr>,
+	parser_type: Option<syn::Type>,
+	default: Option<FlagDefault>,
+}
+
+impl Parse for FlagNode {
+	fn parse(input: ParseStream) -> syn::Result<Self> {
+		let long: LitStr;
+		let mut short: Option<LitChar> = None;
+		let mut description: Option<Expr> = None;
+		let mut suggestions: Option<Expr> = None;
+		let parser_type: Option<syn::Type>;
+		let mut default: Option<FlagDefault> = None;
+		let is_switch;
+
+		if input.peek(kw::option) {
+			is_switch = false;
+			_ = input.parse::<kw::option>()?;
+			long = input.parse()?;
+			if input.peek(Or) {
+				_ = input.parse::<Or>()?;
+				short = Some(input.parse()?);
+			}
+			_ = input.parse::<Colon>()?;
+			parser_type = Some(input.parse()?);
+		} else if input.peek(kw::switch) {
+			is_switch = true;
+			_ = input.parse::<kw::switch>()?;
+			long = input.parse()?;
+			if input.peek(Or) {
+				_ = input.parse::<Or>()?;
+				short = Some(input.parse()?);
+			}
+			parser_type = None;
+		} else {
+			return Err(input.error("Expected `option` or `switch`"));
+		}
+		let name = long.value();
+		if name.is_empty() || name == "help" || !name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_') {
+			return Err(syn::Error::new_spanned(&long, "Invalid or reserved flag name"));
+		}
+		if let Some(short) = &short {
+			if !short.value().is_ascii_alphanumeric() {
+				return Err(syn::Error::new_spanned(short, "Short flag must be an ASCII letter or digit"));
+			}
+		}
+		let content;
+		let attrs = if input.peek(syn::token::Brace) {
+			braced!(content in input);
+			Some(&content)
+		} else {
+			None
+		};
+		let source = attrs.unwrap_or(input);
+		loop {
+			if source.peek(kw::description) {
+				if description.is_some() {
+					return Err(source.error("Duplicate description"));
+				}
+				_ = source.parse::<kw::description>()?;
+				description = Some(source.parse()?);
+			} else if source.peek(kw::default) {
+				if is_switch {
+					return Err(source.error("Switches cannot have defaults"));
+				}
+				if default.is_some() {
+					return Err(source.error("Duplicate default"));
+				}
+				_ = source.parse::<kw::default>()?;
+				default = Some(if source.peek(Token![;]) { FlagDefault::Rust } else { FlagDefault::Expression(source.parse()?) });
+			} else if source.peek(kw::suggestions) {
+				if is_switch {
+					return Err(source.error("Switches do not have value suggestions"));
+				}
+				if suggestions.is_some() {
+					return Err(source.error("Duplicate suggestions"));
+				}
+				_ = source.parse::<kw::suggestions>()?;
+				suggestions = Some(source.parse()?);
+			} else {
+				break;
+			}
+			if source.peek(Token![;]) {
+				_ = source.parse::<Token![;]>()?;
+				if attrs.is_none() {
+					break;
+				}
+			}
+		}
+		if attrs.is_none() && source.peek(Token![;]) {
+			_ = source.parse::<Token![;]>()?;
+		}
+		if attrs.is_some() && !source.is_empty() {
+			return Err(source.error("Unexpected flag attribute"));
+		}
+		Ok(Self {
+			is_switch,
+			long,
+			short,
+			description,
+			suggestions,
+			parser_type,
+			default,
+		})
+	}
+}
+
+impl ToTokens for FlagNode {
+	fn to_tokens(&self, tokens: &mut TokenStream) {
+		let path = crate_path();
+		let long = &self.long;
+		let short = self
+			.short
+			.as_ref()
+			.map_or_else(|| syn::LitByte::new(0, long.span()), |short| syn::LitByte::new(short.value() as u8, short.span()));
+		let desc = self.description.as_ref().map(ToTokens::to_token_stream).unwrap_or_else(|| quote!(""));
+		let result = if self.is_switch {
+			quote!(#path::SwitchFlag::<#long, #short>::new(#desc))
+		} else {
+			let parser = self.parser_type.as_ref().unwrap();
+			let default = match &self.default {
+				None => quote!(#path::NoDefault),
+				Some(FlagDefault::Rust) => quote!(#path::RustDefault),
+				Some(FlagDefault::Expression(default)) => quote!(|| -> <#parser as #path::ArgParser>::Output { (#default).into() }),
+			};
+			let suggestions = self.suggestions.as_ref().map(ToTokens::to_token_stream).unwrap_or_else(|| quote!(#path::NoSuggestions));
+			quote!(#path::OptionFlag::<#long, #short, #parser, _, _>::new_full(<#parser as Default>::default(), #desc, #default, #suggestions))
+		};
+		tokens.extend(result);
+	}
+}
+
 // endregion
 
 // region CommandNode
@@ -202,7 +437,10 @@ impl Parse for CommandNode {
 				return Err(input.error("Literal node must have either an executor via `executes` or child nodes"));
 			}
 
-			let children = CommandTree { root_nodes: children };
+			let children = CommandTree {
+				root_nodes: children,
+				flags: Vec::new(),
+			};
 			children.validate_nodes(&input)?;
 
 			Ok(CommandNode::Literal {
@@ -267,7 +505,10 @@ impl Parse for CommandNode {
 				return Err(input.error("Argument node must have either an executor via `executes` or child nodes"));
 			}
 
-			let children = CommandTree { root_nodes: children };
+			let children = CommandTree {
+				root_nodes: children,
+				flags: Vec::new(),
+			};
 			children.validate_nodes(&input)?;
 
 			Ok(CommandNode::Argument {
@@ -306,7 +547,7 @@ impl ToTokens for CommandNode {
 					Some(executor) => match children.root_nodes.len() {
 						0 => quote! { #ty::new(#executor) },
 						_ => {
-							let executor_fn = &executor.expr;
+							let executor_fn = executor.expr_tokens();
 							quote! { #ty::new(#crate_path::WithExec::new(#children, #executor_fn)) }
 						}
 					},
@@ -328,7 +569,7 @@ impl ToTokens for CommandNode {
 					Some(executor) => match children.root_nodes.len() {
 						0 => quote! { #executor },
 						_ => {
-							let executor_fn = &executor.expr;
+							let executor_fn = executor.expr_tokens();
 							quote! { #crate_path::WithExec::new(#children, #executor_fn) }
 						}
 					},
@@ -350,15 +591,58 @@ impl ToTokens for CommandNode {
 // region Executor
 struct Executor {
 	expr: Expr,
+	use_flags: bool,
+	flagged: bool,
+	values_type: Option<TokenStream>,
+}
+
+impl Executor {
+	fn expr_tokens(&self) -> TokenStream {
+		let mut expr = self.expr.clone();
+		if self.use_flags && self.flagged {
+			if let (Expr::Closure(closure), Some(values)) = (&mut expr, &self.values_type) {
+				if let Some(syn::Pat::Type(pat)) = closure.inputs.first_mut() {
+					if let syn::Type::Reference(reference) = &mut *pat.ty {
+						if let syn::Type::Path(path) = &mut *reference.elem {
+							if let Some(segment) = path.path.segments.last_mut() {
+								if let syn::PathArguments::AngleBracketed(args) = &mut segment.arguments {
+									if let Some(syn::GenericArgument::Type(ty @ syn::Type::Infer(_))) = args.args.last_mut() {
+										*ty = syn::parse2(values.clone()).unwrap();
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		if self.flagged && !self.use_flags {
+			let path = crate_path();
+			quote!(#path::AppOnly::new(#expr))
+		} else {
+			quote!(#expr)
+		}
+	}
 }
 
 impl Parse for Executor {
 	fn parse(input: ParseStream) -> syn::Result<Self> {
 		let _executes: kw::executes = input.parse()?;
+		let use_flags = if input.peek(kw::flags) {
+			_ = input.parse::<kw::flags>()?;
+			true
+		} else {
+			false
+		};
 		// Function name or closure start
 		if input.peek(syn::Ident) || input.peek(Or) || input.peek(syn::token::Move) || input.peek(syn::token::Async) {
 			let expr = input.parse()?;
-			Ok(Executor { expr })
+			Ok(Executor {
+				expr,
+				use_flags,
+				flagged: false,
+				values_type: None,
+			})
 		} else {
 			Err(input.error("Expected function name or closure"))
 		}
@@ -367,7 +651,7 @@ impl Parse for Executor {
 
 impl ToTokens for Executor {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
-		let Executor { expr } = self;
+		let expr = self.expr_tokens();
 		let crate_path = crate_path();
 		tokens.extend(quote! {
 			#crate_path::Exec::new(#expr)
@@ -375,3 +659,41 @@ impl ToTokens for Executor {
 	}
 }
 // endregion
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn rejects_duplicate_flag_spellings() {
+		let duplicate_long = syn::parse2::<CommandTree>(quote! {
+			flags { switch "verbose"; option "verbose": StringParser; }
+			literal "run" executes run
+		});
+		assert!(duplicate_long.is_err());
+		let duplicate_short = syn::parse2::<CommandTree>(quote! {
+			flags { switch "verbose" | 'v'; switch "version" | 'v'; }
+			literal "run" executes run
+		});
+		assert!(duplicate_short.is_err());
+	}
+
+	#[test]
+	fn rust_default_requires_a_semicolon_and_cannot_be_repeated() {
+		for invalid in [
+			quote! { option "count": U32Parser { default } },
+			quote! { option "count": U32Parser default },
+			quote! { option "count": U32Parser { default; default 1; } },
+			quote! { option "count": U32Parser { default 1; default; } },
+			quote! { switch "verbose" default; },
+		] {
+			assert!(syn::parse2::<FlagNode>(invalid).is_err());
+		}
+	}
+
+	#[test]
+	fn rejects_flag_executor_without_root_flags() {
+		let tree = syn::parse2::<CommandTree>(quote! { literal "run" executes flags run }).unwrap();
+		assert!(tree.validate_executors(false).is_err());
+	}
+}

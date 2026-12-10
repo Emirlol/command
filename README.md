@@ -55,7 +55,7 @@ Naturally, this is very verbose and does not help much. The tree is intended to 
 
 The type is only needed if you want to use it as a generic parameter, or need to store the command tree as a `const` variable (in which case, you'll also need your custom `ArgParser`s to const-impl `Default` - if you don't have any, you're good to go as it's already const-impl for all basic parsers).
 
-If you *do* need to do one of these, use your IDE to check the type and just copy it from there (and optionally type-alias it to something more suitable), as there doesn't seem to be an intended way to get/build macro outputs' types otherwise.
+If you _do_ need to do one of these, use your IDE to check the type and just copy it from there (and optionally type-alias it to something more suitable), as there doesn't seem to be an intended way to get/build macro outputs' types otherwise.
 
 ## `command!`
 
@@ -93,7 +93,7 @@ There are a few rules to the macro:
 
     // With the function path:
     literal "name" executes my_function // Where my_function: fn(&mut ContextType) -> Result<(), {Any error type}>
-    
+
     // With aliases - this node will match any of the names in the list, and will execute the same executor for all of them, or delegate to the children if there are any.
     // Prefer this over defining multiple literal nodes with the same executor, as it will reduce the size of the command tree and improve performance.
     // The compiler will most likely also help make the dispatch faster as it can see what the possible inputs are at compile time, as they are implemented as a const array of string slices.
@@ -146,11 +146,12 @@ There are a few rules to the macro:
 - A node's children may only be all `literal` or all `argument` types. You cannot mix them in the same scope. This is to prevent ambiguity in the command tree during parsing.
 - Inputs will be parsed one at a time, in the order that children are defined within the macro (top-to-bottom execution). If a child node fails to parse the input (i.e., it's not the right input for an `argument` node) or doesn't match a literal node, the next child will attempt to parse the same input.
 
-
 ## Examples
+
 Example command tree definitions can be found in [examples](./examples).
 
 ## Help
+
 `Root::run` handles the `help` command and returns its formatted help page as `Ok(Some(String))`. For ordinary commands it returns `Ok(None)` after running the executor. `run` does not write to stdout or stderr; executors control their own side effects.
 
 If this kind of auto-help is not desired, you can use `Root::execute` to directly match and execute commands, or `Root::inspect` to get the help page for a specific command without executing it (without the `help` keyword).
@@ -164,34 +165,104 @@ Use the returned `Some(help)` from `run` to print, transmit, or otherwise handle
 
 The help page includes a usage line, command descriptions, and positional arguments indented beneath the commands that take them. Enable the opt-in `ansi` feature to add ANSI styling. When enabled, escape codes are included in strings returned by `inspect`.
 
-## Suggestions
+## Global flags
 
-`Root::suggest` completes one token after a slice of already completed tokens:
+Add one `flags` block at the root of a `command!` tree. Flags can appear before, between, or after command tokens. The scanner removes them before command dispatch, while keeping the original token strings in their input source.
 
 ```rust,ignore
-let candidates = command.suggest(&context, &["user"], "ad");
+let commands = command! {
+    flags {
+        option "format" | 'f': StringParser {
+            description "Output format";
+            default "text";
+            suggestions ConstSuggester::<{ &["text", "json"] }>::default();
+        }
+        switch "verbose" | 'v' description "Show details";
+    }
+    literal "show" executes flags |ctx: &mut CommandContext<'_, App, _>| {
+        let format: &String = ctx.flag::<"format", _>();
+        let verbose: &bool = ctx.flag::<"verbose", _>();
+        // ctx.app() and ctx.app_mut() access the application context.
+        Ok::<(), Infallible>(())
+    }
+};
 ```
 
-Literal names and aliases that start with the prefix are returned. 
-Argument nodes can use `Argument::with_suggestions(parser, children, provider)` or the macro's `suggestions ProviderExpression` clause to provide finite or context-dependent candidates. 
+There are 2 types of flags: `option` and `switch`.
+
+- `option` flag needs a value to be provided, which will be parsed via the provided `ArgParser`, and can customize its default value if the flag is not set.
+  - Macro declaration:
+    - `option "name" | 'n': ParserType;
+    - Attributes can be defined inline:
+      `option "name" | 'n': ParserType default DefaultExpression description "Description of the option" suggestions ProviderExpression;`
+    - Or in a block:
+      ```rust,ignore
+          option "name" | 'n': ParserType {
+            // For options that have a default value provider:
+            default DefaultExpression;
+            // Or alternatively, to use the `Default` impl of the value type:
+            default;
+            description "Description of the option";
+            suggestions ProviderExpression;
+          }
+      ```
+  - Expected flag syntax:
+    - `--name=value` or `--name value` for long names
+    - `-n=value` or `-n value` for short names
+    - Values starting with `-` must use the `--name=value` or `-n=value` syntax, such as `--count=-5`.
+- `switch` flag is to indicate the presence of a flag, and will be set to `true` if the flag is present, and `false` if it is not.
+  - Macro declaration:
+    - `switch "name" | 'n' description "Description of the switch";`
+  - Expected flag syntax:
+    - `--name` for long names
+    - `-n` for short names
+
+Short names are optional, and can be omitted if not needed. The `| 'n'` part can be left out in the macro declaration.
+
+`--` ends flag parsing; subsequent tokens go to the command tree.
+
+Flags are optional for executors, unlike the context. An executor can opt-in to flags by adding the `flags` keyword (`executes flags ...`) to receive a `&mut CommandContext<'_, <Ctx>, _>` as the first argument instead of `&mut <Ctx>`, which holds both the app context and the parsed flag values together. A plain `executes` function only receives the app context as `&mut <Ctx>` and works in the same tree.
+The macro fills the final `_` in an inline `CommandContext` type with the generated flag value tuple.
+
+Supplying a flag twice is an error, including through its short alias.
+
+Use `default;` without a following expression to use the parser output's Rust `Default` implementation. It is supported inline (`option "count": U32Parser default;`) and in a block (`option "name": StringParser { default; description "Name"; }`). The semicolon is required, and it can't be followed by any other attributes. This produces `Parser::Output` and requires that type to implement `Default`.
+
+An option without a `default` has the type `Option<Parser::Output>` in the context. A default expression is converted into the parser output type and evaluated only when its flag is absent, after successful flag parsing for execution. Help and completion do not evaluate defaults. `Root::run` accepts `--help` anywhere before `--` and shows help for the remaining command path; `Root::execute` treats it as an unknown flag. Help pages include the root flags, and suggestions include unused flag names and values from an option's `suggestions` provider.
+
+Flag specs live in the `Root` node, as `Root<Children, Flags>`.
+
+## Suggestions
+
+`Root::suggest` treats the last input token as the prefix being completed:
+
+```rust,ignore
+let candidates = command.suggest(&context, &["user", "ad"]);
+```
+
+Literal names and aliases that start with the prefix are returned.
+Argument nodes can use `Argument::with_suggestions(parser, children, provider)` or the macro's `suggestions ProviderExpression` clause to provide finite or context-dependent candidates.
 The default `Argument::new` uses `NoSuggestions` which returns no candidates.
 Suggestion providers receive immutable application context for possible use in generating the suggestions (e.g., database queries, API calls, table lookups) and must not perform command side effects.
 
 By default, providers and traversal are synchronous. Enable the `async-suggestions` feature to use async providers and await `Root::suggest`.
+Async flag completion retains parsed values while awaiting a provider, so those values must be `Send`, and the flag specs must be `Sync`.
 The caller is responsible for tokenization, cursor handling, and deciding how to display candidates.
 
 There are some convenience suggesters that are implemented for you to use, such as:
+
 - `ConstSuggester` which has a const slice of candidates, e.g. `ConstSuggestions::<{ &["one", "two", "three"] }> {}`.
 - `BoolSuggester` for `true`/`false` values (which is just `ConstSuggestions::<{ &["true", "false"] }> {}`).
-- `PathSuggester` for paths, which is strictly synchronous-only to not require a new dependency as `std::fs` is inherently synchronous. 
+- `PathSuggester` for paths, which is strictly synchronous-only to not require a new dependency as `std::fs` is inherently synchronous.
   It uses `std::fs` to read the filesystem and return candidates that match the prefix.
-  Note that it has no filters or sanitization, so it will have access to the entire filesystem the executable has access to. 
+  Note that it has no filters or sanitization, so it will have access to the entire filesystem the executable has access to.
   Use with caution, and consider implementing your own `ArgParser` that wraps `PathSuggester` to filter or sanitize the results.
   The same goes for async `PathSuggester` as well.
 
 If your use case is not covered, you can implement `SuggestionProvider` for your own suggestion provider. If you believe there's a very commonly-used suggestion provider but missing from the library, please open an issue.
 
 ## Features
+
 - `argv`: Adds support for argv crate, which allows iterating over the commandline arguments via an `Iterator<Item = &'static OsStr>` implementation. This is mainly for convenience, as it allows you to put in `argv::iter()` as the command input, which will convert the OsStr references into str references for you. This will skip the first argument, which is the executable itself.
 - `ansi`: Adds ANSI styling to generated help output. It is disabled by default and adds no dependency.
 - `async-suggestions`: Makes suggestion providers and `Root::suggest` asynchronous. Disabled by default as it's meant to be mutually exclusive with synchronous suggestion providers, which is the default.

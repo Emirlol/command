@@ -6,11 +6,12 @@
 	const_default,
 	const_index,
 	const_iter,
+	const_cmp,
 	const_option_ops,
 	const_trait_impl,
 	iter_intersperse,
 	min_specialization,
-	unsized_const_params,
+	unsized_const_params
 )]
 #![cfg_attr(not(feature = "async-suggestions"), feature(const_path_separators))]
 
@@ -22,6 +23,8 @@ mod args;
 pub use args::*;
 mod error;
 pub use error::*;
+mod flags;
+pub use flags::*;
 mod execute;
 pub use execute::*;
 mod input;

@@ -13,12 +13,21 @@ use std::{
 
 // The macro expansion uses these crate types directly in this in-repository example.
 use command::{
+	AppOnly,
+	ArgParser,
 	Argument,
 	Choice,
+	CommandContext,
 	Exec,
+	FlagValue,
 	Literal,
+	NoDefault,
+	NoSuggestions,
+	OptionFlag,
 	Root,
+	RustDefault,
 	StringParser,
+	SwitchFlag,
 	U32Parser,
 };
 use macros::command;
@@ -33,15 +42,28 @@ struct DemoState {
 /// An interactive repl to see the command tree in action. Run with the `ansi` feature toggled on for colors, like `cargo run --example repl --features ansi`.
 fn main() -> io::Result<()> {
 	let command = command! {
+		flags {
+			switch "uppercase" | 'u' description "Uppercase hello and echo output";
+			option "repeat" | 'n': U32Parser description "Repeat hello and echo output" default 1u32;
+			option "prefix" | 'p': StringParser {
+				default;
+				description "Prefix for hello and echo output";
+			}
+			option "limit" | 'l': U32Parser description "Maximum users shown by user list";
+		}
 		literal "hello" description "Greet someone" {
-			argument "name": StringParser description "The name to greet" executes |_: &mut DemoState, name: String| {
-				println!("Hello, {name}!");
+			argument "name": StringParser description "The name to greet" executes flags |ctx: &mut CommandContext<'_, DemoState, _>, name: String| {
+				let mut text = format!("{}Hello, {name}!", ctx.flag::<"prefix", _>());
+				if *ctx.flag::<"uppercase", _>() { text = text.to_uppercase(); }
+				for _ in 0..*ctx.flag::<"repeat", _>() { println!("{text}"); }
 				Ok::<_, Infallible>(())
 			}
 		}
 		literal "echo" description "Print one word" {
-			argument "text": StringParser description "Text to print" executes |_: &mut DemoState, text: String| {
-				println!("{text}");
+			argument "text": StringParser description "Text to print" executes flags |ctx: &mut CommandContext<'_, DemoState, _>, text: String| {
+				let mut text = format!("{}{text}", ctx.flag::<"prefix", _>());
+				if *ctx.flag::<"uppercase", _>() { text = text.to_uppercase(); }
+				for _ in 0..*ctx.flag::<"repeat", _>() { println!("{text}"); }
 				Ok::<_, Infallible>(())
 			}
 		}
@@ -100,11 +122,14 @@ fn main() -> io::Result<()> {
 					Ok::<_, Infallible>(())
 				}
 			}
-			literal "list" description "List users" executes |state: &mut DemoState| {
+			literal "list" description "List users" executes flags |ctx: &mut CommandContext<'_, DemoState, _>| {
+				let limit: &Option<u32> = ctx.flag::<"limit", _>();
+				let state = ctx.app();
 				if state.users.is_empty() {
 					println!("No users.");
 				} else {
-					println!("Users: {}", state.users.iter().cloned().collect::<Vec<_>>().join(", "));
+					let limit = limit.map_or(state.users.len(), |limit| limit as usize);
+					println!("Users: {}", state.users.iter().take(limit).cloned().collect::<Vec<_>>().join(", "));
 				}
 				Ok::<_, Infallible>(())
 			}
@@ -145,6 +170,8 @@ fn main() -> io::Result<()> {
 	let mut state = DemoState::default();
 	let mut line = String::new();
 	println!("Interactive command demo. Enter `help` to explore; press Ctrl+C to quit.");
+	println!("Try `--uppercase hello Alex -n=2`, `echo hi --prefix=[demo]`, or `user list --limit=2`.");
+	println!("Flags apply to one command invocation. Use `--help user` for help or `echo -- --literal` to pass a dash-prefixed argument.");
 
 	loop {
 		print!("command> ");
