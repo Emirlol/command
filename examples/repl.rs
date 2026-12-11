@@ -165,6 +165,14 @@ fn main() -> io::Result<()> {
 				}
 				Ok::<_, Infallible>(())
 			}
+			// Broad string arguments go after the literal actions.
+			argument "key": StringParser description "Read a setting by name" executes |state: &mut DemoState, key: String| {
+				match state.settings.get(&key) {
+					Some(value) => println!("{key} = {value}"),
+					None => println!("No value set for {key}."),
+				}
+				Ok::<_, Infallible>(())
+			}
 		}
 	};
 

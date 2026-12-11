@@ -123,6 +123,35 @@ fn split_argument_help(line: &str) -> Option<(&str, &str)> {
 	})
 }
 
+const MIXED_USAGE: &str = "<command-or-argument> [<arguments>...]";
+
+/// Check only the immediate children, ignoring their descendants.
+fn has_mixed_layer<'a>(lines: impl Iterator<Item = &'a str>, parent_indent: usize) -> bool {
+	let mut child_indent = None;
+	let mut literal = false;
+	let mut argument = false;
+	for line in lines {
+		let content = line.trim_start();
+		let indent = line.len() - content.len();
+		if indent <= parent_indent {
+			break;
+		}
+		let level = *child_indent.get_or_insert(indent);
+		if indent != level {
+			continue;
+		}
+		if content.starts_with('<') {
+			argument = true;
+		} else {
+			literal = true;
+		}
+		if literal && argument {
+			return true;
+		}
+	}
+	false
+}
+
 /// Formats inspected command metadata as a concise help page.
 ///
 /// The `path` is the command path selected after the `help` command. With the
@@ -139,7 +168,10 @@ pub(crate) fn format_help_output(tree_output: &str, path: &[&str], executable_wi
 	} else {
 		None
 	};
-	let usage = if let Some(placeholder) = root_variadic {
+	let usage = if path.is_empty() && has_mixed_layer(tree_output.lines(), 0) {
+		let positional = if executable_without_input { format!("[{MIXED_USAGE}]") } else { MIXED_USAGE.to_owned() };
+		if has_flags { format!("[flags] {positional}") } else { positional }
+	} else if let Some(placeholder) = root_variadic {
 		let mut usage = if has_flags { "[flags] ".to_owned() } else { String::new() };
 		if executable_without_input {
 			usage.push('[');
@@ -238,11 +270,16 @@ fn format_usage(tree_output: &str, path: &[&str]) -> String {
 	if let Some((target_index, target_indent)) = target {
 		let mut argument_indent = target_indent;
 		let mut has_child_command = false;
-		for line in tree_output.lines().skip(target_index + 1) {
+		for (index, line) in tree_output.lines().enumerate().skip(target_index + 1) {
 			let indent = line.len() - line.trim_start().len();
 			let content = line.trim_start();
 			if indent <= target_indent {
 				break;
+			}
+			if indent > argument_indent && has_mixed_layer(tree_output.lines().skip(index), argument_indent) {
+				usage.push(' ');
+				usage.push_str(MIXED_USAGE);
+				return usage;
 			}
 			if content.starts_with('<') {
 				if indent <= argument_indent {

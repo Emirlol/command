@@ -128,31 +128,25 @@ impl CommandTree {
 		}
 	}
 
-	fn validate_nodes(&self, input: &ParseStream) -> syn::Result<()> {
-		if self.root_nodes.iter().all(|node| matches!(node, CommandNode::Literal { .. })) {
-			let mut seen_names = std::collections::HashSet::new();
-			for node in &self.root_nodes {
-				if let CommandNode::Literal { names, .. } = node {
+	fn validate_nodes(&self) -> syn::Result<()> {
+		let mut literals = std::collections::HashSet::new();
+		let mut arguments = std::collections::HashSet::new();
+		for node in &self.root_nodes {
+			match node {
+				CommandNode::Literal { names, .. } => {
 					for name in names {
-						if !seen_names.insert(name.value()) {
+						if !literals.insert(name.value()) {
 							return Err(syn::Error::new_spanned(name, "Duplicate literal name"));
 						}
 					}
 				}
-			}
-		} else if self.root_nodes.iter().all(|node| matches!(node, CommandNode::Argument { .. })) {
-			let mut seen_names = std::collections::HashSet::new();
-			for node in &self.root_nodes {
-				if let CommandNode::Argument { name, .. } = node {
-					if !seen_names.insert(name.value()) {
+				CommandNode::Argument { name, .. } => {
+					if !arguments.insert(name.value()) {
 						return Err(syn::Error::new_spanned(name, "Duplicate argument name"));
 					}
 				}
 			}
-		} else {
-			return Err(input.error("All root nodes must be of the same type (either all literals or all arguments)"));
 		}
-
 		Ok(())
 	}
 }
@@ -208,7 +202,7 @@ impl Parse for CommandTree {
 				}
 			}
 		}
-		tree.validate_nodes(&input)?;
+		tree.validate_nodes()?;
 		Ok(tree)
 	}
 }
@@ -462,7 +456,7 @@ impl Parse for CommandNode {
 				flags: Vec::new(),
 				executor: None,
 			};
-			children.validate_nodes(&input)?;
+			children.validate_nodes()?;
 
 			Ok(CommandNode::Literal {
 				names,
@@ -537,7 +531,7 @@ impl Parse for CommandNode {
 					return Err(input.error("Variadic arguments require an executor via `executes`"));
 				}
 			}
-			
+
 			if children.is_empty() && executor.is_none() {
 				return Err(input.error("Argument node must have either an executor via `executes` or child nodes"));
 			}
@@ -547,7 +541,7 @@ impl Parse for CommandNode {
 				flags: Vec::new(),
 				executor: None,
 			};
-			children.validate_nodes(&input)?;
+			children.validate_nodes()?;
 
 			Ok(CommandNode::Argument {
 				variadic,
@@ -712,6 +706,25 @@ impl ToTokens for Executor {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn mixed_siblings_keep_separate_duplicate_checks() {
+		syn::parse2::<CommandTree>(quote! {
+			literal "name" executes run
+			argument "name": StringParser executes run
+			literal "reset" executes run
+			var argument "values": I32Parser executes run
+		})
+		.unwrap();
+		for invalid in [
+			quote! { literal "a" executes run argument "x": StringParser executes run literal "a" executes run },
+			quote! { literal "a" | "alias" executes run argument "x": StringParser executes run literal "alias" executes run },
+			quote! { argument "x": StringParser executes run literal "a" executes run var argument "x": StringParser executes run },
+			quote! { literal "parent" { argument "x": StringParser executes run literal "a" executes run argument "x": I32Parser executes run } },
+		] {
+			assert!(syn::parse2::<CommandTree>(invalid).is_err());
+		}
+	}
 
 	#[test]
 	fn variadic_nodes_require_an_executor_and_reject_children() {

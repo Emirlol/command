@@ -64,17 +64,13 @@ pub struct NoSuggestions;
 
 const impl Default for NoSuggestions {
 	#[inline(always)]
-	fn default() -> Self {
-		Self
-	}
+	fn default() -> Self { Self }
 }
 
 #[cfg(not(feature = "async-suggestions"))]
 impl<Ctx> SuggestionProvider<Ctx> for NoSuggestions {
 	#[inline(always)]
-	fn suggest<'c>(&'c self, _context: &'c Ctx, _prefix: &str) -> Vec<Cow<'c, str>> {
-		Vec::new()
-	}
+	fn suggest<'c>(&'c self, _context: &'c Ctx, _prefix: &str) -> Vec<Cow<'c, str>> { Vec::new() }
 }
 
 #[cfg(feature = "async-suggestions")]
@@ -83,9 +79,7 @@ where
 	Ctx: Sync,
 {
 	#[inline(always)]
-	fn suggest<'c>(&'c self, _context: &'c Ctx, _prefix: &str) -> impl Future<Output = Vec<Cow<'c, str>>> + Send {
-		async { Vec::new() }
-	}
+	fn suggest<'c>(&'c self, _context: &'c Ctx, _prefix: &str) -> impl Future<Output = Vec<Cow<'c, str>>> + Send { async { Vec::new() } }
 }
 
 /// A suggester that contributes a fixed set of argument suggestions.
@@ -93,9 +87,7 @@ pub struct ConstSuggester<const SUGGESTIONS: &'static [&'static str]>;
 
 const impl<const SUGGESTIONS: &'static [&'static str]> Default for ConstSuggester<SUGGESTIONS> {
 	#[inline(always)]
-	fn default() -> Self {
-		Self
-	}
+	fn default() -> Self { Self }
 }
 
 #[cfg(not(feature = "async-suggestions"))]
@@ -104,9 +96,7 @@ where
 	Ctx: Sync,
 {
 	#[inline(always)]
-	fn suggest<'c>(&'c self, _context: &'c Ctx, prefix: &str) -> Vec<Cow<'c, str>> {
-		SUGGESTIONS.iter().filter(|candidate| candidate.starts_with(prefix)).map(|s| Cow::Borrowed(*s)).collect()
-	}
+	fn suggest<'c>(&'c self, _context: &'c Ctx, prefix: &str) -> Vec<Cow<'c, str>> { SUGGESTIONS.iter().filter(|candidate| candidate.starts_with(prefix)).map(|s| Cow::Borrowed(*s)).collect() }
 }
 
 #[cfg(feature = "async-suggestions")]
@@ -135,9 +125,7 @@ pub struct PathSuggester;
 
 const impl Default for PathSuggester {
 	#[inline(always)]
-	fn default() -> Self {
-		Self
-	}
+	fn default() -> Self { Self }
 }
 
 #[cfg(not(feature = "async-suggestions"))]
@@ -257,7 +245,10 @@ where
 		Children: SuggestibleNode<Ctx>,
 	{
 		let prefix = if source.is_empty() { "" } else { source.get(source.len() - 1).unwrap_or("") };
-		let completed = source.remaining_tokens(0).map(|i| i.into_iter().take(source.len().saturating_sub(1)).collect::<Vec<_>>()).unwrap_or_default();
+		let completed = source
+			.remaining_tokens(0)
+			.map(|i| i.into_iter().take(source.len().saturating_sub(1)).collect::<Vec<_>>())
+			.unwrap_or_default();
 		let mut suggestions = Vec::new();
 		children.suggest(context, &completed, prefix, &mut suggestions);
 		suggestions
@@ -313,7 +304,10 @@ where
 	{
 		async {
 			let prefix = if source.is_empty() { "" } else { source.get(source.len() - 1).unwrap_or("") };
-			let completed = source.remaining_tokens(0).map(|i| i.into_iter().take(source.len().saturating_sub(1)).collect::<Vec<_>>()).unwrap_or_default();
+			let completed = source
+				.remaining_tokens(0)
+				.map(|i| i.into_iter().take(source.len().saturating_sub(1)).collect::<Vec<_>>())
+				.unwrap_or_default();
 			let mut suggestions = Vec::new();
 			children.suggest(context, &completed, prefix, &mut suggestions).await;
 			suggestions

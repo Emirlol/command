@@ -1,11 +1,13 @@
 use std::borrow::Cow;
 
 use crate::{
+	ChoiceKind,
 	DispatchError,
 	ExecutableNode,
 	Executor,
 	Input,
 	InputSource,
+	InspectMissingChild,
 	InspectableNode,
 	InspectionError,
 	IntoDispatchError,
@@ -68,6 +70,15 @@ where
 	type Kind = <Node as NodeMetadata>::Kind;
 
 	const EXECUTABLE_WITHOUT_INPUT: bool = true;
+}
+
+impl<Node, F, Source> InspectMissingChild<WithExec<Node, F>, Source> for ChoiceKind
+where
+	Source: InputSource,
+	ChoiceKind: InspectMissingChild<Node, Source>,
+{
+	#[inline(always)]
+	fn inspect_missing(child: &WithExec<Node, F>, inspector: &mut NodeInspector, input: &mut Input<Source>) -> Result<(), InspectionError> { Self::inspect_missing(&child.node, inspector, input) }
 }
 
 impl<Node, F, Source> InspectableNode<Source> for WithExec<Node, F>

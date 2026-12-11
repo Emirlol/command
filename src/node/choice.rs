@@ -2,15 +2,18 @@ use std::borrow::Cow;
 
 use crate::{
 	BothInspect,
+	Checkpoint,
 	CombineInspect,
 	DispatchError,
 	ExecutableNode,
 	HeadInspect,
 	Input,
 	InputSource,
+	InspectMissingChild,
 	InspectableNode,
 	InspectionError,
 	NodeInspector,
+	NodeKind,
 	NodeMetadata,
 	NoneInspect,
 	SuggestibleNode,
@@ -31,9 +34,7 @@ where
 	Tail: NodeMetadata,
 {
 	#[inline(always)]
-	pub fn new(head: Head, tail: Tail) -> Self {
-		Self { head, tail }
-	}
+	pub fn new(head: Head, tail: Tail) -> Self { Self { head, tail } }
 }
 
 const impl<Head, Tail> Default for Choice<Head, Tail>
@@ -42,9 +43,7 @@ where
 	Tail: [const] Default + NodeMetadata,
 {
 	#[inline(always)]
-	fn default() -> Self {
-		Self::new(Head::default(), Tail::default())
-	}
+	fn default() -> Self { Self::new(Head::default(), Tail::default()) }
 }
 
 impl<Head, Tail> NodeMetadata for Choice<Head, Tail>
@@ -54,9 +53,29 @@ where
 	<Head as NodeMetadata>::Inspect: CombineInspect<<Tail as NodeMetadata>::Inspect>,
 {
 	type Inspect = <<Head as NodeMetadata>::Inspect as CombineInspect<<Tail as NodeMetadata>::Inspect>>::Output;
-	type Kind = <Head as NodeMetadata>::Kind;
+	type Kind = ChoiceKind;
 
 	const EXECUTABLE_WITHOUT_INPUT: bool = Head::EXECUTABLE_WITHOUT_INPUT || Tail::EXECUTABLE_WITHOUT_INPUT;
+}
+
+/// A choice whose missing-input inspection follows each branch's own kind.
+pub struct ChoiceKind;
+
+impl NodeKind for ChoiceKind {}
+
+impl<Head, Tail, Source> InspectMissingChild<Choice<Head, Tail>, Source> for ChoiceKind
+where
+	Source: InputSource,
+	Head: NodeMetadata,
+	Tail: NodeMetadata,
+	Head::Kind: InspectMissingChild<Head, Source>,
+	Tail::Kind: InspectMissingChild<Tail, Source>,
+{
+	#[inline(always)]
+	fn inspect_missing(child: &Choice<Head, Tail>, inspector: &mut NodeInspector, input: &mut Input<Source>) -> Result<(), InspectionError> {
+		Head::Kind::inspect_missing(&child.head, inspector, input)?;
+		Tail::Kind::inspect_missing(&child.tail, inspector, input)
+	}
 }
 
 impl<Ctx, Stack, Source, Head, Tail> ExecutableNode<Ctx, Stack, Source> for Choice<Head, Tail>
@@ -83,9 +102,7 @@ where
 	<Head as NodeMetadata>::Inspect: CombineInspect<<Tail as NodeMetadata>::Inspect>,
 {
 	#[inline(always)]
-	fn inspect(&self, _inspector: &mut NodeInspector, _input: &mut Input<Source>) -> Result<(), InspectionError> {
-		Ok(())
-	}
+	fn inspect(&self, _inspector: &mut NodeInspector, _input: &mut Input<Source>) -> Result<(), InspectionError> { Ok(()) }
 }
 
 impl<Source, Head, Tail> InspectableNode<Source, HeadInspect> for Choice<Head, Tail>
@@ -96,9 +113,7 @@ where
 	<Head as NodeMetadata>::Inspect: CombineInspect<<Tail as NodeMetadata>::Inspect>,
 {
 	#[inline(always)]
-	fn inspect(&self, inspector: &mut NodeInspector, input: &mut Input<Source>) -> Result<(), InspectionError> {
-		self.head.inspect(inspector, input)
-	}
+	fn inspect(&self, inspector: &mut NodeInspector, input: &mut Input<Source>) -> Result<(), InspectionError> { self.head.inspect(inspector, input) }
 }
 
 impl<Source, Head, Tail> InspectableNode<Source, TailInspect> for Choice<Head, Tail>
@@ -109,9 +124,7 @@ where
 	<Head as NodeMetadata>::Inspect: CombineInspect<<Tail as NodeMetadata>::Inspect>,
 {
 	#[inline(always)]
-	fn inspect(&self, inspector: &mut NodeInspector, input: &mut Input<Source>) -> Result<(), InspectionError> {
-		self.tail.inspect(inspector, input)
-	}
+	fn inspect(&self, inspector: &mut NodeInspector, input: &mut Input<Source>) -> Result<(), InspectionError> { self.tail.inspect(inspector, input) }
 }
 
 impl<Source, Head, Tail> InspectableNode<Source, BothInspect> for Choice<Head, Tail>
@@ -138,20 +151,20 @@ where
 				inspector.append(head_inspector);
 				inspector.append(tail_inspector);
 				input.restore(if head_offset >= tail_offset {
-					crate::Checkpoint { offset: head_offset }
+					Checkpoint { offset: head_offset }
 				} else {
-					crate::Checkpoint { offset: tail_offset }
+					Checkpoint { offset: tail_offset }
 				});
 				Ok(())
 			}
 			(Ok(()), Err(_)) => {
 				inspector.append(head_inspector);
-				input.restore(crate::Checkpoint { offset: head_offset });
+				input.restore(Checkpoint { offset: head_offset });
 				Ok(())
 			}
 			(Err(_), Ok(())) => {
 				inspector.append(tail_inspector);
-				input.restore(crate::Checkpoint { offset: tail_offset });
+				input.restore(Checkpoint { offset: tail_offset });
 				Ok(())
 			}
 			(Err(head_error), Err(tail_error)) => {

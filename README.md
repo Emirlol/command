@@ -147,8 +147,9 @@ There are a few rules to the macro:
         // ...
     }
     ```
-- A node's children may only be all `literal` or all `argument` types. You cannot mix them in the same scope. This is to prevent ambiguity in the command tree during parsing.
-- Inputs will be parsed one at a time, in the order that children are defined within the macro (top-to-bottom execution). If a child node fails to parse the input (i.e., it's not the right input for an `argument` node) or doesn't match a literal node, the next child will attempt to parse the same input.
+- Literal, argument, and variadic argument nodes can be siblings. Duplicate literal spellings (including aliases) and duplicate argument names are rejected separately; a literal may share an argument's metadata name.
+- Siblings are tried in declaration order. An initial mismatch allows the next sibling to try the same token. Once a node matches its token, the branch is committed: later parsing or execution errors never fall back to another sibling. Put specific alternatives before broad parsers such as `StringParser`; parser overlap is not checked.
+- Help and completion expose alternatives even when declaration order shadows them during execution. Mixed layers use `<command-or-argument> [<arguments>...]` in usage summaries.
 
 ### Variadic arguments
 
