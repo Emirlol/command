@@ -11,9 +11,11 @@
 	const_trait_impl,
 	iter_intersperse,
 	min_specialization,
+	unboxed_closures,
 	unsized_const_params
 )]
 #![cfg_attr(not(feature = "async-suggestions"), feature(const_path_separators))]
+#![cfg_attr(feature = "async-suggestions", feature(async_fn_traits))]
 
 //! Statically-typed command tree library.
 

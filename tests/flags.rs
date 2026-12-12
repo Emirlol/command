@@ -38,14 +38,14 @@ impl ArgParser for CountingParser<'_> {
 struct CountingSuggestions<'a>(&'a AtomicUsize);
 #[cfg(not(feature = "async-suggestions"))]
 impl SuggestionProvider<()> for CountingSuggestions<'_> {
-	fn suggest<'c>(&'c self, _: &'c (), _: &str) -> Vec<Cow<'c, str>> {
+	fn suggest<'c>(&'c self, _: &'c (), _: &str) -> impl IntoIterator<Item = Cow<'c, str>> {
 		self.0.fetch_add(1, Ordering::Relaxed);
 		vec![Cow::Borrowed("12")]
 	}
 }
 #[cfg(feature = "async-suggestions")]
 impl SuggestionProvider<()> for CountingSuggestions<'_> {
-	async fn suggest<'c>(&'c self, _: &'c (), _: &str) -> Vec<Cow<'c, str>> {
+	async fn suggest<'c>(&'c self, _: &'c (), _: &str) -> impl IntoIterator<Item = Cow<'c, str>> {
 		self.0.fetch_add(1, Ordering::Relaxed);
 		vec![Cow::Borrowed("12")]
 	}

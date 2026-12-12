@@ -275,6 +275,47 @@ Literal names and aliases that start with the prefix are returned. This can also
 
 The values of argument nodes and option-type flags can also be completed via the use of a `SuggestionProvider` implementation. This can be done via the `suggestions ProviderExpression;` clause to provide finite or context-dependent candidates.
 
+For a synchronous provider, `ProviderExpression` can be a closure taking the context and the current prefix, and returning any `IntoIterator` of `String`, `&str`, or `Cow<str>` values. This example returns the first matching user:
+
+```rust,ignore
+argument "user": StringParser
+    suggestions |users: &Vec<String>, prefix: &str| {
+        users.iter().find(|user| user.starts_with(prefix)).cloned().into_iter()
+    }
+    executes |_: &mut (), _: String| Ok::<(), std::convert::Infallible>(())
+```
+
+With `async-suggestions`, use an async closure. The provider future is awaited before its iterator is added to the candidate list:
+
+```rust,ignore
+argument "user": StringParser
+    suggestions async |users: &Vec<String>, prefix: &str| {
+        fetch_names(users, prefix).await.into_iter()
+    }
+    executes |_: &mut (), _: String| Ok::<(), std::convert::Infallible>(())
+```
+
+Async closures must be `Send + Sync`, and their returned futures must be `Send`.
+
+To return a lazy iterator borrowing from the context, give a function an explicit context lifetime. `fn_suggestions` checks that it satisfies the same signature as `SuggestionProvider`:
+
+```rust,ignore
+fn matching_users<'c>(users: &'c Vec<String>, prefix: &str)
+    -> impl Iterator<Item = std::borrow::Cow<'c, str>>
+{
+    users.iter()
+        .filter(move |user| user.starts_with(prefix))
+        .map(|user| std::borrow::Cow::Borrowed(user.as_str()))
+}
+
+argument "user": StringParser
+    suggestions fn_suggestions(matching_users)
+    executes |_: &mut (), _: String| Ok::<(), std::convert::Infallible>(())
+```
+
+The borrowed candidates remain valid for the lifetime of the context passed to `Root::suggest`.
+With `async-suggestions`, make `matching_users` an `async fn` with the same parameters and iterator return type.
+
 By default, argument nodes and option-type flags have no suggestions, and will return an empty list of candidates.
 
 Suggestion providers receive immutable application context for possible use in generating the suggestions (e.g., database queries, API calls, table lookups) and must not cause side effects.

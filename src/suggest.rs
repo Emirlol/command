@@ -14,15 +14,84 @@ use crate::{
 ///
 /// The default implementation used by [`Argument`](crate::Argument) returns no values.
 /// Implement this trait when an argument has a finite or context-dependent set of useful completions.
+/// Closures returning an iterator of `String`, `&str`, or `Cow<'_, str>` also implement this trait.
 #[cfg(not(feature = "async-suggestions"))]
 pub trait SuggestionProvider<Ctx> {
-	fn suggest<'c>(&'c self, context: &'c Ctx, prefix: &str) -> Vec<Cow<'c, str>>;
+	fn suggest<'c>(&'c self, context: &'c Ctx, prefix: &str) -> impl IntoIterator<Item = Cow<'c, str>>;
+}
+
+const trait IntoSuggestion<'c> {
+	fn into_suggestion(self) -> Cow<'c, str>;
+}
+
+const impl<'c> IntoSuggestion<'c> for String {
+	#[inline(always)]
+	fn into_suggestion(self) -> Cow<'c, str> { Cow::Owned(self) }
+}
+
+const impl<'c, 'value: 'c> IntoSuggestion<'c> for &'value str {
+	#[inline(always)]
+	fn into_suggestion(self) -> Cow<'c, str> { Cow::Borrowed(self) }
+}
+
+const impl<'c, 'value: 'c> IntoSuggestion<'c> for Cow<'value, str> {
+	#[inline(always)]
+	fn into_suggestion(self) -> Cow<'c, str> { self }
+}
+
+trait IntoSuggestions<'c> {
+	type Iter: Iterator<Item = Cow<'c, str>>;
+
+	fn into_suggestions(self) -> Self::Iter;
+}
+
+impl<'c, I> IntoSuggestions<'c> for I
+where
+	I: IntoIterator,
+	I::Item: IntoSuggestion<'c>,
+{
+	type Iter = std::iter::Map<I::IntoIter, fn(I::Item) -> Cow<'c, str>>;
+
+	#[inline(always)]
+	fn into_suggestions(self) -> Self::Iter { self.into_iter().map(IntoSuggestion::into_suggestion) }
+}
+
+#[cfg(not(feature = "async-suggestions"))]
+impl<Ctx, F> SuggestionProvider<Ctx> for F
+where
+	F: for<'c, 'p> Fn<(&'c Ctx, &'p str)>,
+	for<'c, 'p> <F as FnOnce<(&'c Ctx, &'p str)>>::Output: IntoSuggestions<'c>,
+{
+	#[inline(always)]
+	fn suggest<'c>(&'c self, context: &'c Ctx, prefix: &str) -> impl IntoIterator<Item = Cow<'c, str>> { self(context, prefix).into_suggestions() }
+}
+
+/// Checks that a function or closure satisfies the synchronous suggestion provider signature.
+#[cfg(not(feature = "async-suggestions"))]
+#[inline(always)]
+pub const fn fn_suggestions<Ctx, F>(closure: F) -> F
+where
+	F: SuggestionProvider<Ctx>,
+{
+	closure
+}
+
+/// Checks that a function or closure satisfies the asynchronous suggestion provider signature.
+#[cfg(feature = "async-suggestions")]
+#[inline(always)]
+pub const fn fn_suggestions<Ctx, F>(closure: F) -> F
+where
+	Ctx: Sync,
+	F: SuggestionProvider<Ctx>,
+{
+	closure
 }
 
 /// Supplies values for an argument at the current token position.
 ///
 /// The default implementation used by [`Argument`](crate::Argument) returns no values.
 /// Implement this trait when an argument has a finite or context-dependent set of useful completions.
+/// Async closures returning an iterator of `String`, `&str`, or `Cow<'_, str>` also implement this trait.
 ///
 /// The returned future must be `Send` so suggestion requests can be moved between async runtime threads.
 #[cfg(feature = "async-suggestions")]
@@ -30,7 +99,19 @@ pub trait SuggestionProvider<Ctx>: Send + Sync
 where
 	Ctx: Sync,
 {
-	fn suggest<'c>(&'c self, context: &'c Ctx, prefix: &str) -> impl Future<Output = Vec<Cow<'c, str>>> + Send;
+	fn suggest<'c>(&'c self, context: &'c Ctx, prefix: &str) -> impl Future<Output = impl IntoIterator<Item = Cow<'c, str>>> + Send;
+}
+
+#[cfg(feature = "async-suggestions")]
+impl<Ctx, F> SuggestionProvider<Ctx> for F
+where
+	Ctx: Sync,
+	F: for<'c, 'p> AsyncFn<(&'c Ctx, &'p str)> + Send + Sync,
+	for<'c, 'p> <F as AsyncFnOnce<(&'c Ctx, &'p str)>>::Output: IntoSuggestions<'c>,
+	for<'f, 'c, 'p> <F as AsyncFnMut<(&'c Ctx, &'p str)>>::CallRefFuture<'f>: Send,
+{
+	#[inline(always)]
+	fn suggest<'c>(&'c self, context: &'c Ctx, prefix: &str) -> impl Future<Output = impl IntoIterator<Item = Cow<'c, str>>> + Send { async move { self(context, prefix).await.into_suggestions() } }
 }
 
 /// Traverses a command node to collect completions for the current token.
@@ -70,7 +151,7 @@ const impl Default for NoSuggestions {
 #[cfg(not(feature = "async-suggestions"))]
 impl<Ctx> SuggestionProvider<Ctx> for NoSuggestions {
 	#[inline(always)]
-	fn suggest<'c>(&'c self, _context: &'c Ctx, _prefix: &str) -> Vec<Cow<'c, str>> { Vec::new() }
+	fn suggest<'c>(&'c self, _context: &'c Ctx, _prefix: &str) -> impl IntoIterator<Item = Cow<'c, str>> { std::iter::empty() }
 }
 
 #[cfg(feature = "async-suggestions")]
@@ -79,7 +160,7 @@ where
 	Ctx: Sync,
 {
 	#[inline(always)]
-	fn suggest<'c>(&'c self, _context: &'c Ctx, _prefix: &str) -> impl Future<Output = Vec<Cow<'c, str>>> + Send { async { Vec::new() } }
+	fn suggest<'c>(&'c self, _context: &'c Ctx, _prefix: &str) -> impl Future<Output = impl IntoIterator<Item = Cow<'c, str>>> + Send { async { std::iter::empty() } }
 }
 
 /// A suggester that contributes a fixed set of argument suggestions.
@@ -96,7 +177,9 @@ where
 	Ctx: Sync,
 {
 	#[inline(always)]
-	fn suggest<'c>(&'c self, _context: &'c Ctx, prefix: &str) -> Vec<Cow<'c, str>> { SUGGESTIONS.iter().filter(|candidate| candidate.starts_with(prefix)).map(|s| Cow::Borrowed(*s)).collect() }
+	fn suggest<'c>(&'c self, _context: &'c Ctx, prefix: &str) -> impl IntoIterator<Item = Cow<'c, str>> {
+		SUGGESTIONS.iter().filter(move |candidate| candidate.starts_with(prefix)).map(|s| Cow::Borrowed(*s))
+	}
 }
 
 #[cfg(feature = "async-suggestions")]
@@ -105,8 +188,8 @@ where
 	Ctx: Sync,
 {
 	#[inline(always)]
-	fn suggest<'c>(&'c self, _context: &'c Ctx, prefix: &str) -> impl Future<Output = Vec<Cow<'c, str>>> + Send {
-		async move { SUGGESTIONS.iter().filter(|candidate| candidate.starts_with(prefix)).map(|s| Cow::Borrowed(*s)).collect() }
+	fn suggest<'c>(&'c self, _context: &'c Ctx, prefix: &str) -> impl Future<Output = impl IntoIterator<Item = Cow<'c, str>>> + Send {
+		async move { SUGGESTIONS.iter().filter(move |candidate| candidate.starts_with(prefix)).map(|s| Cow::Borrowed(*s)) }
 	}
 }
 
@@ -131,7 +214,7 @@ const impl Default for PathSuggester {
 #[cfg(not(feature = "async-suggestions"))]
 impl<Ctx> SuggestionProvider<Ctx> for PathSuggester {
 	#[inline(always)]
-	fn suggest<'c>(&'c self, _context: &'c Ctx, prefix: &str) -> Vec<Cow<'c, str>> {
+	fn suggest<'c>(&'c self, _context: &'c Ctx, prefix: &str) -> impl IntoIterator<Item = Cow<'c, str>> {
 		use std::path::Path;
 
 		if prefix.is_empty() {
@@ -328,15 +411,15 @@ mod tests {
 	use crate::{
 		StringParser,
 		SuggestionProvider,
+		fn_suggestions,
 	};
 
 	struct UserIds;
 
 	#[cfg(not(feature = "async-suggestions"))]
 	impl<'a> SuggestionProvider<Vec<&'a str>> for UserIds {
-		fn suggest<'c>(&'c self, context: &'c Vec<&'a str>, prefix: &str) -> Vec<Cow<'c, str>>
-where {
-			context.iter().filter(|id| id.starts_with(prefix)).map(|id| Cow::Borrowed(*id)).collect()
+		fn suggest<'c>(&'c self, context: &'c Vec<&'a str>, prefix: &str) -> impl IntoIterator<Item = Cow<'c, str>> {
+			context.iter().filter(move |id| id.starts_with(prefix)).map(|id| Cow::Borrowed(*id))
 		}
 	}
 
@@ -345,8 +428,8 @@ where {
 	where
 		Vec<&'a str>: Sync,
 	{
-		fn suggest<'c>(&'c self, context: &'c Vec<&'a str>, prefix: &str) -> impl Future<Output = Vec<Cow<'c, str>>> + Send {
-			async move { context.iter().filter(|id| id.starts_with(prefix)).map(|id| Cow::Borrowed(*id)).collect() }
+		fn suggest<'c>(&'c self, context: &'c Vec<&'a str>, prefix: &str) -> impl Future<Output = impl IntoIterator<Item = Cow<'c, str>>> + Send {
+			async move { context.iter().filter(move |id| id.starts_with(prefix)).map(|id| Cow::Borrowed(*id)) }
 		}
 	}
 
@@ -362,6 +445,107 @@ where {
 				literal "list" executes |_: &mut ()| Ok::<(), Infallible>(())
 			}
 		};
+	}
+
+	#[test]
+	fn argument_suggestions_accept_closures() {
+		let suffix = "-id";
+		#[cfg(not(feature = "async-suggestions"))]
+		let provider = move |context: &Vec<String>, prefix: &str| context.iter().filter(|id| id.starts_with(prefix)).map(|id| format!("{id}{suffix}")).collect::<Vec<_>>();
+		#[cfg(feature = "async-suggestions")]
+		let provider = async move |context: &Vec<String>, prefix: &str| {
+			std::future::ready(()).await;
+			context.iter().filter(|id| id.starts_with(prefix)).map(|id| format!("{id}{suffix}")).collect::<Vec<_>>()
+		};
+		let command = command! {
+			argument "id": StringParser
+				suggestions provider
+				executes |_: &mut (), _: String| Ok::<(), Infallible>(())
+		};
+		let context = vec!["alice".to_owned(), "bob".to_owned()];
+		#[cfg(not(feature = "async-suggestions"))]
+		let suggestions = command.suggest(&context, &["a"]);
+		#[cfg(feature = "async-suggestions")]
+		let suggestions = run_ready(command.suggest(&context, &["a"]));
+		assert_matches!(suggestions, Ok(v) if v == &["alice-id"]);
+	}
+
+	#[test]
+	fn argument_suggestions_can_borrow_from_context() {
+		#[cfg(not(feature = "async-suggestions"))]
+		fn borrowed_ids<'c>(context: &'c Vec<String>, prefix: &str) -> impl Iterator<Item = Cow<'c, str>> {
+			context.iter().filter(move |id| id.len() >= 4 && id.starts_with(prefix)).map(|id| Cow::Borrowed(id.as_str()))
+		}
+		#[cfg(feature = "async-suggestions")]
+		async fn borrowed_ids<'c>(context: &'c Vec<String>, prefix: &str) -> impl Iterator<Item = Cow<'c, str>> {
+			std::future::ready(()).await;
+			context.iter().filter(move |id| id.len() >= 4 && id.starts_with(prefix)).map(|id| Cow::Borrowed(id.as_str()))
+		}
+		let provider = fn_suggestions(borrowed_ids);
+		let command = command! {
+			argument "id": StringParser
+				suggestions provider
+				executes |_: &mut (), _: String| Ok::<(), Infallible>(())
+		};
+		let context = vec!["amy".to_owned(), "alice".to_owned(), "bob".to_owned()];
+		#[cfg(not(feature = "async-suggestions"))]
+		let suggestions = command.suggest(&context, &["a"]).unwrap();
+		#[cfg(feature = "async-suggestions")]
+		let suggestions = run_ready(command.suggest(&context, &["a"])).unwrap();
+		assert_matches!(&suggestions[..], [Cow::Borrowed("alice")]);
+		assert!(std::ptr::eq(suggestions[0].as_ref().as_ptr(), context[1].as_ptr()));
+	}
+
+	#[test]
+	fn argument_suggestions_accept_static_str_closures() {
+		#[cfg(not(feature = "async-suggestions"))]
+		let provider = |_: &(), prefix: &str| ["alpha", "beta"].into_iter().filter(|candidate| candidate.starts_with(prefix)).collect::<Vec<_>>();
+		#[cfg(feature = "async-suggestions")]
+		let provider = async |_: &(), prefix: &str| ["alpha", "beta"].into_iter().filter(|candidate| candidate.starts_with(prefix)).collect::<Vec<_>>();
+		let command = command! {
+			argument "id": StringParser
+				suggestions provider
+				executes |_: &mut (), _: String| Ok::<(), Infallible>(())
+		};
+		#[cfg(not(feature = "async-suggestions"))]
+		let suggestions = command.suggest(&(), &["a"]);
+		#[cfg(feature = "async-suggestions")]
+		let suggestions = run_ready(command.suggest(&(), &["a"]));
+		assert_matches!(suggestions, Ok(v) if matches!(&v[..], [Cow::Borrowed("alpha")]));
+	}
+
+	#[test]
+	fn argument_suggestions_accept_owned_iterators() {
+		#[cfg(not(feature = "async-suggestions"))]
+		let provider = |_: &(), _: &str| std::iter::once("alpha".to_owned());
+		#[cfg(feature = "async-suggestions")]
+		let provider = async |_: &(), _: &str| std::iter::once("alpha".to_owned());
+		let command = command! {
+			argument "id": StringParser
+				suggestions provider
+				executes |_: &mut (), _: String| Ok::<(), Infallible>(())
+		};
+		#[cfg(not(feature = "async-suggestions"))]
+		let suggestions = command.suggest(&(), &["a"]);
+		#[cfg(feature = "async-suggestions")]
+		let suggestions = run_ready(command.suggest(&(), &["a"]));
+		assert_matches!(suggestions, Ok(v) if matches!(&v[..], [Cow::Owned(value)] if value == "alpha"));
+	}
+
+	#[cfg(feature = "async-suggestions")]
+	#[test]
+	fn argument_suggestions_accept_inline_async_closure() {
+		let command = command! {
+			argument "id": StringParser
+				suggestions async |context: &Vec<String>, prefix: &str| {
+					std::future::ready(()).await;
+					context.iter().find(|id| id.starts_with(prefix)).cloned().into_iter()
+				}
+				executes |_: &mut (), _: String| Ok::<(), Infallible>(())
+		};
+		let context = vec!["alice".to_owned(), "bob".to_owned()];
+		let suggestions = run_ready(command.suggest(&context, &["a"]));
+		assert_matches!(suggestions, Ok(v) if v == &["alice"]);
 	}
 
 	#[cfg(not(feature = "async-suggestions"))]
