@@ -4,7 +4,22 @@ use std::{
 };
 
 use crate::{
-	DEFAULT_DESCRIPTION, DispatchError, ExecutableNode, HeadInspect, Input, InputSource, InspectChild, InspectMissingChild, InspectableNode, InspectionError, NodeInspector, NodeKind, NodeMetadata, RecoverableError, SuggestibleNode, WriteNode,
+	DEFAULT_DESCRIPTION,
+	DispatchError,
+	ExecutableNode,
+	HeadInspect,
+	Input,
+	InputSource,
+	InspectChild,
+	InspectMissingChild,
+	InspectableNode,
+	InspectionError,
+	NodeInspector,
+	NodeKind,
+	NodeMetadata,
+	RecoverableError,
+	SuggestibleNode,
+	WriteNode,
 };
 
 /// A literal node, matched by a single string literal.
@@ -34,9 +49,7 @@ impl<const NAME: &'static str, Children, const DESCRIPTION: &'static str> NodeMe
 
 const impl<const NAME: &'static str, Children, const DESCRIPTION: &'static str> Literal<NAME, Children, DESCRIPTION> {
 	#[inline(always)]
-	pub fn new(children: Children) -> Self {
-		Self { children }
-	}
+	pub fn new(children: Children) -> Self { Self { children } }
 }
 
 const impl<const NAME: &'static str, Children, const DESCRIPTION: &'static str> Default for Literal<NAME, Children, DESCRIPTION>
@@ -44,9 +57,7 @@ where
 	Children: [const] Default,
 {
 	#[inline(always)]
-	fn default() -> Self {
-		Self::new(Children::default())
-	}
+	fn default() -> Self { Self::new(Children::default()) }
 }
 
 impl<Child, Source> InspectMissingChild<Child, Source> for LiteralKind
@@ -54,9 +65,7 @@ where
 	Source: InputSource,
 {
 	#[inline(always)]
-	fn inspect_missing(_child: &Child, _inspector: &mut NodeInspector, _input: &mut Input<Source>) -> Result<(), InspectionError> {
-		Ok(())
-	}
+	fn inspect_missing(_child: &Child, _inspector: &mut NodeInspector, _input: &mut Input<Source>) -> Result<(), InspectionError> { Ok(()) }
 }
 
 impl<Ctx, Stack, Source, const NAME: &'static str, Children, const DESCRIPTION: &'static str> ExecutableNode<Ctx, Stack, Source> for Literal<NAME, Children, DESCRIPTION>
@@ -67,16 +76,16 @@ where
 	#[inline(always)]
 	fn execute(&self, ctx: &mut Ctx, input: &mut Input<Source>, stack: Stack) -> Result<(), DispatchError<Stack>> {
 		match input.peek() {
-			Some(token) if token == NAME => {
-				input.advance(1);
-				self.children.execute(ctx, input, stack).map_err(|e| match e {
-					DispatchError::Recoverable(error, _) => DispatchError::Fatal(error.into_command_error(input)),
-					DispatchError::Fatal(error) => DispatchError::Fatal(error),
-				})
-			}
+			Some(token) if token == NAME => self.execute_matched_literal(ctx, input, stack),
 			Some(_) => Err(DispatchError::Recoverable(RecoverableError::UnknownCommand { offset: input.offset }, stack)),
 			None => Err(DispatchError::Recoverable(RecoverableError::IncompleteCommand, stack)),
 		}
+	}
+
+	#[inline(always)]
+	fn execute_matched_literal(&self, ctx: &mut Ctx, input: &mut Input<Source>, stack: Stack) -> Result<(), DispatchError<Stack>> {
+		input.advance(1);
+		self.children.execute(ctx, input, stack).map_err(|e| e.into_fatal(input))
 	}
 }
 

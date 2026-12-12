@@ -73,9 +73,9 @@ fn main() -> Result<(), CommandError> {
 			}
 		}
 		// An executor that does not need flags still takes the application context.
-		literal "status" 
-			description "Show how many greetings were printed" 
-			executes |app: &mut App| 
+		literal "status"
+			description "Show how many greetings were printed"
+			executes |app: &mut App|
 		{
 			println!("Greetings printed: {}", app.greetings);
 			Ok::<(), Infallible>(())

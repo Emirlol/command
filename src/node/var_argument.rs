@@ -7,7 +7,25 @@ use std::{
 };
 
 use crate::{
-	ArgParser, ArgumentKind, DEFAULT_DESCRIPTION, DispatchError, ExecutableNode, Executor, HeadInspect, Input, InputSource, InspectableNode, InspectionError, IntoDispatchError, NoSuggestions, NodeInspector, NodeMetadata, RecoverableError, SuggestibleNode, SuggestionProvider, WriteNode,
+	ArgParser,
+	ArgumentKind,
+	DEFAULT_DESCRIPTION,
+	DispatchError,
+	ExecutableNode,
+	Executor,
+	HeadInspect,
+	Input,
+	InputSource,
+	InspectableNode,
+	InspectionError,
+	IntoDispatchError,
+	NoSuggestions,
+	NodeInspector,
+	NodeMetadata,
+	RecoverableError,
+	SuggestibleNode,
+	SuggestionProvider,
+	WriteNode,
 };
 
 /// A terminal argument that parses one or more remaining tokens into a vector.
@@ -60,6 +78,40 @@ impl<const NAME: &'static str, Parser: ArgParser, F, const DESCRIPTION: &'static
 	}
 }
 
+impl<const NAME: &'static str, Parser, F, const DESCRIPTION: &'static str, Suggester> VarArgument<NAME, Parser, F, DESCRIPTION, Suggester>
+where
+	Parser: ArgParser,
+	Parser::Error: Display,
+{
+	#[inline(always)]
+	fn execute_parsed_first<Ctx, Stack, Source>(&self, ctx: &mut Ctx, input: &mut Input<Source>, stack: Stack, first: Parser::Output) -> Result<(), DispatchError<Stack>>
+	where
+		Source: InputSource,
+		F: Executor<Ctx, (Box<[Parser::Output]>, Stack)>,
+		F::Error: IntoDispatchError,
+	{
+		let mut values = Vec::with_capacity(input.len() - input.offset);
+		values.push(first);
+		input.advance(1);
+		while let Some(token) = input.peek() {
+			let value = self.parser.parse(token).map_err(|error| {
+				DispatchError::Fatal(
+					RecoverableError::InvalidArgument {
+						name: NAME,
+						offset: input.offset,
+						error: error.to_string(),
+					}
+					.into_command_error(input),
+				)
+			})?;
+			values.push(value);
+			input.advance(1);
+		}
+
+		self.executor.run(ctx, (values.into_boxed_slice(), stack)).map_err(IntoDispatchError::into_fatal)
+	}
+}
+
 impl<Ctx, Stack, Source, const NAME: &'static str, Parser, F, const DESCRIPTION: &'static str, Suggester> ExecutableNode<Ctx, Stack, Source> for VarArgument<NAME, Parser, F, DESCRIPTION, Suggester>
 where
 	Source: InputSource,
@@ -86,25 +138,21 @@ where
 				))
 			}
 		};
-		let mut values = Vec::with_capacity(input.len() - input.offset);
-		values.push(first);
-		input.advance(1);
-		while let Some(token) = input.peek() {
-			let value = self.parser.parse(token).map_err(|error| {
-				DispatchError::Fatal(
-					RecoverableError::InvalidArgument {
-						name: NAME,
-						offset: input.offset,
-						error: error.to_string(),
-					}
-					.into_command_error(input),
-				)
-			})?;
-			values.push(value);
-			input.advance(1);
+		self.execute_parsed_first(ctx, input, stack, first)
+	}
+
+	#[inline(always)]
+	fn execute_or_tail<Tail>(&self, ctx: &mut Ctx, input: &mut Input<Source>, stack: Stack, tail: &Tail) -> Result<(), DispatchError<Stack>>
+	where
+		Tail: ExecutableNode<Ctx, Stack, Source>,
+	{
+		let Some(token) = input.peek() else {
+			return tail.execute(ctx, input, stack);
+		};
+		match self.parser.parse(token) {
+			Ok(first) => self.execute_parsed_first(ctx, input, stack, first),
+			Err(_) => tail.execute(ctx, input, stack),
 		}
-		
-		self.executor.run(ctx, (values.into_boxed_slice(), stack)).map_err(IntoDispatchError::into_fatal)
 	}
 }
 

@@ -1,9 +1,6 @@
 [workspace]
 resolver = "3"
-members = [
-    "crates/*",
-    "."
-]
+members = ["crates/*", "."]
 
 [workspace.package]
 version = "0.1.0"
@@ -33,8 +30,25 @@ argv = { version = "0.1.14", optional = true }
 [dev-dependencies]
 clap = { version = "4", features = ["derive"] }
 
+[profile.release]
+codegen-units = 1
+lto = "fat"
+opt-level = 3
+
 [[bench]]
 name = "dispatch"
+harness = true
+
+[[bench]]
+name = "choice_specialization"
+harness = true
+
+[[bench]]
+name = "argument_specialization"
+harness = true
+
+[[bench]]
+name = "var_argument_specialization"
 harness = true
 
 [[bench]]

@@ -4,7 +4,22 @@ use std::{
 };
 
 use crate::{
-	DEFAULT_DESCRIPTION, DispatchError, ExecutableNode, HeadInspect, Input, InputSource, InspectChild, InspectMissingChild, InspectableNode, InspectionError, LiteralKind, NodeInspector, NodeMetadata, RecoverableError, SuggestibleNode, WriteNode,
+	DEFAULT_DESCRIPTION,
+	DispatchError,
+	ExecutableNode,
+	HeadInspect,
+	Input,
+	InputSource,
+	InspectChild,
+	InspectMissingChild,
+	InspectableNode,
+	InspectionError,
+	LiteralKind,
+	NodeInspector,
+	NodeMetadata,
+	RecoverableError,
+	SuggestibleNode,
+	WriteNode,
 };
 
 /// A literal node that can have match multiple string literals.
@@ -16,9 +31,7 @@ pub struct LiteralAliases<const NAMES: &'static [&'static str], Children, const 
 
 const impl<const NAMES: &'static [&'static str], Children, const DESCRIPTION: &'static str> LiteralAliases<NAMES, Children, DESCRIPTION> {
 	#[inline(always)]
-	pub fn new(children: Children) -> Self {
-		Self { children }
-	}
+	pub fn new(children: Children) -> Self { Self { children } }
 }
 
 const impl<const NAMES: &'static [&'static str], Children, const DESCRIPTION: &'static str> Default for LiteralAliases<NAMES, Children, DESCRIPTION>
@@ -26,9 +39,7 @@ where
 	Children: [const] Default,
 {
 	#[inline(always)]
-	fn default() -> Self {
-		Self::new(Children::default())
-	}
+	fn default() -> Self { Self::new(Children::default()) }
 }
 
 impl<const NAMES: &'static [&'static str], Children, const DESCRIPTION: &'static str> WriteNode for LiteralAliases<NAMES, Children, DESCRIPTION> {
@@ -50,13 +61,16 @@ where
 	#[inline(always)]
 	fn execute(&self, ctx: &mut Ctx, input: &mut Input<Source>, stack: Stack) -> Result<(), DispatchError<Stack>> {
 		match input.peek() {
-			Some(ref token) if NAMES.contains(token) => {
-				input.advance(1);
-				self.children.execute(ctx, input, stack).map_err(|e| e.into_fatal(input))
-			}
+			Some(ref token) if NAMES.contains(token) => self.execute_matched_literal(ctx, input, stack),
 			Some(_) => Err(DispatchError::Recoverable(RecoverableError::UnknownCommand { offset: input.offset }, stack)),
 			None => Err(DispatchError::Recoverable(RecoverableError::IncompleteCommand, stack)),
 		}
+	}
+
+	#[inline(always)]
+	fn execute_matched_literal(&self, ctx: &mut Ctx, input: &mut Input<Source>, stack: Stack) -> Result<(), DispatchError<Stack>> {
+		input.advance(1);
+		self.children.execute(ctx, input, stack).map_err(|e| e.into_fatal(input))
 	}
 }
 

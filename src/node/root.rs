@@ -64,7 +64,7 @@ impl<Children> Root<Children, ()> {
 			input.advance(1);
 			let mut inspector = NodeInspector::new();
 			self.children.inspect(&mut inspector, &mut input).map_err(|error| error.into_command_error(&input))?;
-			
+
 			let path = input.remaining_tokens_at(1).map(|tokens| tokens.into_iter().collect::<Vec<_>>()).unwrap_or_default();
 			let output = crate::inspect::format_help_output(&inspector.output, &path, Children::EXECUTABLE_WITHOUT_INPUT, false);
 			Ok(Some(output))
@@ -207,11 +207,11 @@ impl<Children, Specs: FlagParser> Root<Children, Specs> {
 		for<'s> Children: InspectableNode<Vec<&'s str>>,
 	{
 		let source = input.into_input_source()?;
-		
+
 		let specs = (&self.specs, &HELP_FLAG);
 		let mut state = specs.initial_state();
 		let remaining = strip_flags(&specs, &source, &mut state)?;
-		
+
 		let mut input = Input::new(remaining);
 		let help_command = input.peek() == Some("help");
 		if help_command || state.1 {

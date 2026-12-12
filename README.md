@@ -147,9 +147,14 @@ There are a few rules to the macro:
         // ...
     }
     ```
-- Literal, argument, and variadic argument nodes can be siblings. Duplicate literal spellings (including aliases) and duplicate argument names are rejected separately; a literal may share an argument's metadata name.
-- Siblings are tried in declaration order. An initial mismatch allows the next sibling to try the same token. Once a node matches its token, the branch is committed: later parsing or execution errors never fall back to another sibling. Put specific alternatives before broad parsers such as `StringParser`; parser overlap is not checked.
-- Help and completion expose alternatives even when declaration order shadows them during execution. Mixed layers use `<command-or-argument> [<arguments>...]` in usage summaries.
+- Literal, argument, and variadic argument nodes can be siblings. Duplicate literal spellings (including aliases) and duplicate argument names are rejected separately, but a literal may share an argument's metadata name as argument names aren't used for matching.
+- Siblings are tried in declaration order. 
+  This means that if argument and literal nodes are siblings, depending on the parser type, the literal nodes might not be accessible; e.g., if the type is `StringParser` or another parser that accepts any string, the literal nodes will be shadowed by the argument node.
+
+	It's recommended to always put literal nodes at the top of the sibling list, then argument nodes at the bottom, sorted in the order that you want them to be tried. If there's an argument parser that is more expensive than others, you can also put it last to avoid unnecessary parsing attempts to help performance in the average case (presuming that the different argument nodes are all equally likely to be used).
+
+  This is also useful for performance reasons: literal nodes are very cheap to match against (literally 1 string comparison), while argument nodes require parsing and are more expensive. It might also help to put the more common literal nodes higher in the sibling list, though there are no guarantees as it depends on the compiler.
+- Help and completion expose alternatives even when declaration order shadows them during execution.
 
 ### Variadic arguments
 

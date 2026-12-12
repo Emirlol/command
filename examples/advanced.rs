@@ -38,8 +38,8 @@ enum BanReason {
 struct BanReasonParser;
 
 impl ArgParser for BanReasonParser {
-	type Output = BanReason;
 	type Error = ParseError;
+	type Output = BanReason;
 
 	fn parse(&self, input: &str) -> Result<Self::Output, Self::Error> {
 		match input {

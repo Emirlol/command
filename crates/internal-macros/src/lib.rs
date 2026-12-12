@@ -108,7 +108,7 @@ fn flag_tuple_impl(count: usize) -> TokenStream {
 			impl<#ctx, #(#tys: FlagCompletion<Ctx>),*> FlagCompletion<Ctx> for (#(#tys,)*) where #state_bounds {
 				#[inline(always)]
 				fn try_complete<'c>(&'c self, ctx: &'c Ctx, flag: FlagToken<'_>, next: Option<&str>, value_prefix: Option<&str>, state: &mut Self::State) -> #result { #body }
-				
+
 				#[inline(always)]
 				fn suggest_names(&self, state: &Self::State, prefix: &str, output: &mut Vec<std::borrow::Cow<'_, str>>) {
 					#(self.#slots.suggest_names(&state.#slots, prefix, output);)*
@@ -120,19 +120,19 @@ fn flag_tuple_impl(count: usize) -> TokenStream {
 		impl<#(#tys: FlagParser),*> FlagParser for (#(#tys,)*) {
 			type State = (#(#tys::State,)*);
 			type Values = (#(#tys::Values,)*);
-			
+
 			#[inline(always)]
 			fn initial_state(&self) -> Self::State { (#(self.#slots.initial_state(),)*) }
-			
+
 			#[inline(always)]
 			fn try_parse(&self, flag: FlagToken<'_>, next: Option<&str>, state: &mut Self::State) -> Result<Option<usize>, CommandError> {
 				#(if let Some(consumed) = self.#slots.try_parse(flag, next, &mut state.#slots)? { return Ok(Some(consumed)); })*
 				Ok(None)
 			}
-			
+
 			#[inline(always)]
 			fn finish(&self, state: Self::State) -> Self::Values { (#(self.#slots.finish(state.#slots),)*) }
-			
+
 			#[inline(always)]
 			fn write_help(&self, output: &mut String) { #(self.#slots.write_help(output);)* }
 		}

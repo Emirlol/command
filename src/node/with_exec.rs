@@ -28,9 +28,7 @@ pub struct WithExec<Node, F> {
 
 const impl<Node, F> WithExec<Node, F> {
 	#[inline(always)]
-	pub fn new(node: Node, executor: F) -> Self {
-		Self { node, executor }
-	}
+	pub fn new(node: Node, executor: F) -> Self { Self { node, executor } }
 }
 
 const impl<Node, F> Default for WithExec<Node, F>
@@ -39,9 +37,7 @@ where
 	F: [const] Default,
 {
 	#[inline(always)]
-	fn default() -> Self {
-		Self::new(Node::default(), F::default())
-	}
+	fn default() -> Self { Self::new(Node::default(), F::default()) }
 }
 
 impl<Ctx, Stack, Node, F, Source> ExecutableNode<Ctx, Stack, Source> for WithExec<Node, F>
@@ -87,9 +83,7 @@ where
 	Node: InspectableNode<Source>,
 {
 	#[inline(always)]
-	fn inspect(&self, inspector: &mut NodeInspector, input: &mut Input<Source>) -> Result<(), InspectionError> {
-		self.node.inspect(inspector, input)
-	}
+	fn inspect(&self, inspector: &mut NodeInspector, input: &mut Input<Source>) -> Result<(), InspectionError> { self.node.inspect(inspector, input) }
 }
 
 #[cfg(not(feature = "async-suggestions"))]
@@ -98,9 +92,7 @@ where
 	Node: SuggestibleNode<Ctx>,
 {
 	#[inline(always)]
-	fn suggest<'c>(&'c self, context: &'c Ctx, completed: &[&str], prefix: &str, output: &mut Vec<Cow<'c, str>>) {
-		self.node.suggest(context, completed, prefix, output);
-	}
+	fn suggest<'c>(&'c self, context: &'c Ctx, completed: &[&str], prefix: &str, output: &mut Vec<Cow<'c, str>>) { self.node.suggest(context, completed, prefix, output); }
 }
 
 #[cfg(feature = "async-suggestions")]

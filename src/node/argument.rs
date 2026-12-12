@@ -7,7 +7,25 @@ use std::{
 };
 
 use crate::{
-	ArgParser, DEFAULT_DESCRIPTION, DispatchError, ExecutableNode, HeadInspect, Input, InputSource, InspectChild, InspectMissingChild, InspectableNode, InspectionError, NoSuggestions, NodeInspector, NodeKind, NodeMetadata, RecoverableError, SuggestibleNode, SuggestionProvider, WriteNode,
+	ArgParser,
+	DEFAULT_DESCRIPTION,
+	DispatchError,
+	ExecutableNode,
+	HeadInspect,
+	Input,
+	InputSource,
+	InspectChild,
+	InspectMissingChild,
+	InspectableNode,
+	InspectionError,
+	NoSuggestions,
+	NodeInspector,
+	NodeKind,
+	NodeMetadata,
+	RecoverableError,
+	SuggestibleNode,
+	SuggestionProvider,
+	WriteNode,
 };
 
 pub struct Argument<const NAME: &'static str, Parser, Children, const DESCRIPTION: &'static str = "", Suggester = NoSuggestions> {
@@ -106,6 +124,24 @@ where
 				},
 				stack,
 			)),
+		}
+	}
+
+	#[inline(always)]
+	fn execute_or_tail<Tail>(&self, ctx: &mut Ctx, input: &mut Input<Source>, stack: Stack, tail: &Tail) -> Result<(), DispatchError<Stack>>
+	where
+		Tail: ExecutableNode<Ctx, Stack, Source>,
+	{
+		let Some(token) = input.peek() else {
+			return tail.execute(ctx, input, stack);
+		};
+
+		match self.parser.parse(token) {
+			Ok(value) => {
+				input.advance(1);
+				self.children.execute(ctx, input, (value, stack)).map_err(|e| e.into_fatal_for_parent(input))
+			}
+			Err(_) => tail.execute(ctx, input, stack),
 		}
 	}
 }

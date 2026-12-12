@@ -231,14 +231,10 @@ fn middle_branch_library(b: &mut Bencher) {
 }
 
 #[bench]
-fn middle_branch_direct(b: &mut Bencher) {
-	b.iter(|| black_box(direct_tokens(black_box(&["beta"]))));
-}
+fn middle_branch_direct(b: &mut Bencher) { b.iter(|| black_box(direct_tokens(black_box(&["beta"])))); }
 
 #[bench]
-fn middle_branch_clap(b: &mut Bencher) {
-	b.iter(|| black_box(clap_run(black_box(&["beta"]))));
-}
+fn middle_branch_clap(b: &mut Bencher) { b.iter(|| black_box(clap_run(black_box(&["beta"])))); }
 
 #[bench]
 fn missing_branch_library(b: &mut Bencher) {
@@ -250,14 +246,10 @@ fn missing_branch_library(b: &mut Bencher) {
 }
 
 #[bench]
-fn missing_branch_direct(b: &mut Bencher) {
-	b.iter(|| black_box(direct_tokens(black_box(&["missing"]))));
-}
+fn missing_branch_direct(b: &mut Bencher) { b.iter(|| black_box(direct_tokens(black_box(&["missing"])))); }
 
 #[bench]
-fn missing_branch_clap(b: &mut Bencher) {
-	b.iter(|| black_box(clap_run(black_box(&["missing"]))));
-}
+fn missing_branch_clap(b: &mut Bencher) { b.iter(|| black_box(clap_run(black_box(&["missing"])))); }
 
 #[bench]
 fn text_input_library(b: &mut Bencher) {
@@ -274,14 +266,10 @@ fn text_input_library(b: &mut Bencher) {
 }
 
 #[bench]
-fn text_input_direct(b: &mut Bencher) {
-	b.iter(|| black_box(direct_text(black_box("gamma"))));
-}
+fn text_input_direct(b: &mut Bencher) { b.iter(|| black_box(direct_text(black_box("gamma")))); }
 
 #[bench]
-fn typed_argument_direct_parse(b: &mut Bencher) {
-	b.iter(|| black_box(black_box("1234").parse::<u32>()));
-}
+fn typed_argument_direct_parse(b: &mut Bencher) { b.iter(|| black_box(black_box("1234").parse::<u32>())); }
 
 #[bench]
 fn typed_argument_library_parser(b: &mut Bencher) {
@@ -302,14 +290,10 @@ fn invalid_argument_library(b: &mut Bencher) {
 }
 
 #[bench]
-fn invalid_argument_direct(b: &mut Bencher) {
-	b.iter(|| black_box(direct_tokens(black_box(&["number", "nope"]))));
-}
+fn invalid_argument_direct(b: &mut Bencher) { b.iter(|| black_box(direct_tokens(black_box(&["number", "nope"])))); }
 
 #[bench]
-fn invalid_argument_clap(b: &mut Bencher) {
-	b.iter(|| black_box(clap_run(black_box(&["number", "nope"]))));
-}
+fn invalid_argument_clap(b: &mut Bencher) { b.iter(|| black_box(clap_run(black_box(&["number", "nope"])))); }
 
 #[bench]
 fn incomplete_argument_library(b: &mut Bencher) {
@@ -321,14 +305,10 @@ fn incomplete_argument_library(b: &mut Bencher) {
 }
 
 #[bench]
-fn incomplete_argument_direct(b: &mut Bencher) {
-	b.iter(|| black_box(direct_tokens(black_box(&["number"]))));
-}
+fn incomplete_argument_direct(b: &mut Bencher) { b.iter(|| black_box(direct_tokens(black_box(&["number"])))); }
 
 #[bench]
-fn incomplete_argument_clap(b: &mut Bencher) {
-	b.iter(|| black_box(clap_run(black_box(&["number"]))));
-}
+fn incomplete_argument_clap(b: &mut Bencher) { b.iter(|| black_box(clap_run(black_box(&["number"])))); }
 
 #[bench]
 fn help_root_library(b: &mut Bencher) {

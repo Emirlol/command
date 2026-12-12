@@ -22,9 +22,7 @@ pub struct Nil;
 
 const impl Default for Nil {
 	#[inline(always)]
-	fn default() -> Self {
-		Self
-	}
+	fn default() -> Self { Self }
 }
 
 impl<Ctx, Stack, Source> ExecutableNode<Ctx, Stack, Source> for Nil
@@ -69,7 +67,5 @@ where
 	Ctx: Sync,
 {
 	#[inline(always)]
-	fn suggest<'c>(&'c self, _context: &'c Ctx, _completed: &[&str], _prefix: &str, _output: &mut Vec<Cow<'c, str>>) -> impl Future<Output = ()> + Send {
-		async {}
-	}
+	fn suggest<'c>(&'c self, _context: &'c Ctx, _completed: &[&str], _prefix: &str, _output: &mut Vec<Cow<'c, str>>) -> impl Future<Output = ()> + Send { async {} }
 }

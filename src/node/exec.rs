@@ -27,9 +27,7 @@ pub struct Exec<F> {
 
 const impl<F> Exec<F> {
 	#[inline(always)]
-	pub fn new(executor: F) -> Self {
-		Self { executor }
-	}
+	pub fn new(executor: F) -> Self { Self { executor } }
 }
 
 const impl<F> Default for Exec<F>
@@ -37,9 +35,7 @@ where
 	F: [const] Default,
 {
 	#[inline(always)]
-	fn default() -> Self {
-		Self::new(F::default())
-	}
+	fn default() -> Self { Self::new(F::default()) }
 }
 
 impl<F> NodeMetadata for Exec<F> {
@@ -89,7 +85,5 @@ where
 	F: Sync,
 {
 	#[inline(always)]
-	fn suggest<'c>(&'c self, _context: &'c Ctx, _completed: &[&str], _prefix: &str, _output: &mut Vec<Cow<'c, str>>) -> impl Future<Output = ()> + Send {
-		async {}
-	}
+	fn suggest<'c>(&'c self, _context: &'c Ctx, _completed: &[&str], _prefix: &str, _output: &mut Vec<Cow<'c, str>>) -> impl Future<Output = ()> + Send { async {} }
 }

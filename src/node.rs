@@ -42,9 +42,7 @@ where
 	Source: InputSource,
 {
 	#[inline(always)]
-	fn inspect_missing(_child: &Child, _inspector: &mut NodeInspector, _input: &mut Input<Source>) -> Result<(), InspectionError> {
-		Ok(())
-	}
+	fn inspect_missing(_child: &Child, _inspector: &mut NodeInspector, _input: &mut Input<Source>) -> Result<(), InspectionError> { Ok(()) }
 }
 
 /// A trait for nodes that can be written to a buffer.
