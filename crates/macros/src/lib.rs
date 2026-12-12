@@ -17,6 +17,7 @@ use syn::{
 	},
 	parse_macro_input,
 	token::{
+		Brace,
 		Colon,
 		Or,
 	},
@@ -293,7 +294,7 @@ impl Parse for FlagNode {
 			}
 		}
 		let content;
-		let attrs = if input.peek(syn::token::Brace) {
+		let attrs = if input.peek(Brace) {
 			braced!(content in input);
 			Some(&content)
 		} else {
@@ -433,9 +434,14 @@ impl Parse for CommandNode {
 							return Err(content.error("Multiple `description` expressions are not allowed"));
 						}
 						let _description: kw::description = content.parse()?;
-						let desc_content;
-						braced!(desc_content in content);
-						description = Some(desc_content.parse()?);
+						if content.peek(Brace) {
+							let desc_content;
+							braced!(desc_content in content);
+							description = Some(desc_content.parse()?);
+						} else {
+							description = Some(content.parse()?);
+							_ = content.parse::<Token![;]>()?;
+						}
 					} else if content.peek(kw::executes) {
 						if executor.is_some() {
 							return Err(content.error("Multiple `executes` blocks are not allowed"));
@@ -500,9 +506,14 @@ impl Parse for CommandNode {
 							return Err(content.error("Multiple `description` expressions are not allowed"));
 						}
 						let _description: kw::description = content.parse()?;
-						let desc_content;
-						braced!(desc_content in content);
-						description = Some(desc_content.parse()?);
+						if content.peek(Brace) {
+							let desc_content;
+							braced!(desc_content in content);
+							description = Some(desc_content.parse()?);
+						} else {
+							description = Some(content.parse()?);
+							_ = content.parse::<Token![;]>()?;
+						}
 					} else if content.peek(kw::suggestions) {
 						if suggestions.is_some() {
 							return Err(content.error("Multiple `suggestions` expressions are not allowed"));
@@ -730,7 +741,7 @@ mod tests {
 	fn variadic_nodes_require_an_executor_and_reject_children() {
 		for invalid in [
 			quote! { var argument "items": StringParser {} },
-			quote! { var argument "items": StringParser { description { "Items" } } },
+			quote! { var argument "items": StringParser { description "Items"; } },
 			quote! { var argument "items": StringParser { literal "child" executes run } },
 			quote! { var argument "items": StringParser { executes run argument "child": StringParser executes run } },
 			quote! { var argument "items": StringParser { executes run var argument "child": StringParser executes run } },
