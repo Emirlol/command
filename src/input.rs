@@ -100,6 +100,28 @@ const impl SourceType for SliceLike {}
 pub struct Unknown;
 const impl SourceType for Unknown {}
 
+struct RemainingTokens<'a, S: InputSource + ?Sized> {
+	source: &'a S,
+	offset: usize,
+	end: usize,
+}
+
+impl<'a, S: InputSource + ?Sized> Iterator for RemainingTokens<'a, S> {
+	type Item = &'a str;
+
+	#[inline(always)]
+	fn next(&mut self) -> Option<Self::Item> {
+		while self.offset < self.end {
+			let offset = self.offset;
+			self.offset += 1;
+			if let Some(token) = self.source.get(offset) {
+				return Some(token);
+			}
+		}
+		None
+	}
+}
+
 /// Represents a source of input for the command parser.
 /// The input source needs to allow for retrieving tokens at a given offset (random access) and the len of inputs.
 /// The input source impl may be the owner, or simply a reference to the underlying data.
@@ -117,7 +139,11 @@ pub const trait InputSource {
 	#[inline(always)]
 	fn remaining_tokens(&self, offset: usize) -> Option<impl IntoIterator<Item = &str>> {
 		if self.has_remaining(offset) {
-			Some((offset..self.len()).filter_map(|i| self.get(i)))
+			Some(RemainingTokens {
+				source: self,
+				offset,
+				end: self.len(),
+			})
 		} else {
 			None
 		}

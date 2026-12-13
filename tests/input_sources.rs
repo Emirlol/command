@@ -1,5 +1,5 @@
 #![allow(incomplete_features)]
-#![feature(adt_const_params, unsized_const_params)]
+#![feature(adt_const_params, const_index, const_trait_impl, unsized_const_params)]
 
 use command::{
 	Argument,
@@ -136,6 +136,22 @@ fn cursors_restore_after_exhaustion() {
 	assert_cursor(tokens);
 	assert_cursor(tokens.as_slice());
 	assert_cursor(tokens.map(str::to_owned).to_vec());
+}
+
+struct SparseInput([Option<&'static str>; 3]);
+
+const impl InputSource for SparseInput {
+	fn get(&self, offset: usize) -> Option<&str> { self.0.get(offset).copied().flatten() }
+
+	fn len(&self) -> usize { self.0.len() }
+}
+
+#[test]
+fn default_remaining_tokens_skips_missing_entries() {
+	let source = SparseInput([Some("first"), None, Some("last")]);
+	assert_eq!(source.remaining_tokens(0).unwrap().into_iter().collect::<Vec<_>>(), ["first", "last"]);
+	assert_eq!(source.remaining_tokens(1).unwrap().into_iter().collect::<Vec<_>>(), ["last"]);
+	assert!(source.remaining_tokens(3).is_none());
 }
 
 #[test]
